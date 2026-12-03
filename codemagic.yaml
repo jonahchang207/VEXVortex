@@ -1,0 +1,93 @@
+# CodeMagic CI for VEX Vortex.
+#
+# Default workflow builds an UNSIGNED release IPA for Sideloadly sideloading
+# (the team re-signs on install). If iOS 27 beta SDK issues appear on the
+# stable channel, switch `flutter: stable` to `beta` or `master`.
+workflows:
+  ios-sideload:
+    name: iOS unsigned IPA (Sideloadly)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      groups:
+        # Defined in CodeMagic dashboard: Team/App settings > Environment
+        # variables > "vex_api_keys" group > variable VEX_API_KEYS_CSV_B64
+        # (the real assets/api_keys.csv, base64-encoded). Never committed to git.
+        - vex_api_keys
+        # "vex_supabase" group > variables SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY,
+        # SUPABASE_ANON_KEY. Passed to `flutter build` as --dart-define below and
+        # read via String.fromEnvironment in lib/config/env.dart.
+        - vex_supabase
+    scripts:
+      - name: Flutter pub get
+        script: flutter pub get
+
+      - name: Write VEX API keys from CodeMagic environment
+        script: |
+          set -e
+          if [ -n "$VEX_API_KEYS_CSV_B64" ]; then
+            echo "$VEX_API_KEYS_CSV_B64" | openssl base64 -d -A -out assets/api_keys.csv
+            echo "Wrote $(grep -vc '^REPLACE_ME\|^[Kk]ey$\|^$' assets/api_keys.csv) real API key(s) from CodeMagic env var VEX_API_KEYS_CSV_B64"
+          else
+            echo "WARNING: VEX_API_KEYS_CSV_B64 is not set — shipping the placeholder assets/api_keys.csv. VEX API calls will fail; the app will fall back to the Supabase cache. Add the vex_api_keys group in CodeMagic to fix this."
+          fi
+
+      - name: Inject Live Activity widget extension + native files
+        script: |
+          gem list -i xcodeproj || sudo gem install xcodeproj --no-document
+          ruby scripts/add_live_activity_extension.rb
+
+      - name: Pod install
+        script: |
+          cd ios
+          pod install --repo-update
+
+      - name: Analyze & test
+        script: |
+          set -e
+          flutter analyze --no-pub
+          flutter test
+
+      - name: Build unsigned IPA
+        script: |
+          # Fail the whole step on the first error — without this, a failed
+          # `flutter build` still let the zip run and shipped an empty
+          # Payload/ as the "IPA" artifact.
+          set -e
+          # Only pass --dart-define for vars that are actually set, so an
+          # unconfigured vex_supabase group falls back to the inert
+          # placeholder defaults in lib/config/env.dart instead of building
+          # with empty-string credentials.
+          DART_DEFINES=""
+          if [ -n "$SUPABASE_URL" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_URL=$SUPABASE_URL"
+          fi
+          if [ -n "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_PUBLISHABLE_KEY=$SUPABASE_PUBLISHABLE_KEY"
+          fi
+          if [ -n "$SUPABASE_ANON_KEY" ]; then
+            DART_DEFINES="$DART_DEFINES --dart-define=SUPABASE_ANON_KEY=$SUPABASE_ANON_KEY"
+          fi
+          if [ -z "$DART_DEFINES" ]; then
+            echo "WARNING: vex_supabase group not set — building with placeholder Supabase credentials (cache will no-op)."
+          fi
+          flutter build ios --release --no-codesign $DART_DEFINES
+          if [ ! -d build/ios/iphoneos/Runner.app ]; then
+            echo "ERROR: Runner.app was not produced — refusing to package an empty IPA."
+            exit 1
+          fi
+          mkdir -p build/ios/ipa/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -qr VexVortex-unsigned.ipa Payload
+    artifacts:
+      - build/ios/ipa/VexVortex-unsigned.ipa
+    publishing:
+      email:
+        recipients:
+          - saphirredragon207@gmail.com
+        notify:
+          success: true
+          failure: true

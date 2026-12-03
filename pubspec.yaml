@@ -1,0 +1,72 @@
+name: vex_vortex
+description: "VEX Vortex — VEX V5 statistics and live tournament companion."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # State management
+  flutter_riverpod: ^2.6.1
+
+  # Networking
+  dio: ^5.7.0
+
+  # Data & caching
+  supabase_flutter: ^2.8.0
+  shared_preferences: ^2.3.0
+
+  # iOS features
+  flutter_local_notifications: ^19.0.0
+
+  # UI
+  flutter_animate: ^4.5.0
+
+  # Utilities
+  intl: ^0.20.0
+  logger: ^2.5.0
+
+  # Web build (docs/WEB_STATUS.md): URL routing with deep links + browser
+  # history, the path URL strategy, and DOM access for theme-color/title.
+  go_router: ^17.5.0
+  flutter_web_plugins:
+    sdk: flutter
+  web: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/api_keys.csv
+    - assets/branding/logo_board.png
+
+  # Barlow + Barlow Condensed (SIL OFL 1.1, assets/fonts/barlow/OFL.txt):
+  # the condensed face is the board's voice, Barlow the running text.
+  fonts:
+    - family: Barlow
+      fonts:
+        - asset: assets/fonts/barlow/Barlow-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/barlow/Barlow-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/barlow/Barlow-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/barlow/Barlow-Bold.ttf
+          weight: 700
+    - family: BarlowCondensed
+      fonts:
+        - asset: assets/fonts/barlow/BarlowCondensed-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/barlow/BarlowCondensed-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/barlow/BarlowCondensed-Bold.ttf
+          weight: 700

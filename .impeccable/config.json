@@ -1,0 +1,26 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/assigned.html"
+        ],
+        "createdAt": "2026-10-19T17:00:10.679Z",
+        "reason": "Claude: unchosen direction sketch from the decision round (the spent hand); it is deliberately in its own world's typeface and never ships"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/model-pick.html"
+        ],
+        "createdAt": "2026-10-19T17:00:10.802Z",
+        "reason": "Claude: unchosen direction sketch from the decision round (the spent hand); it is deliberately in its own world's typeface and never ships"
+      }
+    ]
+  }
+}

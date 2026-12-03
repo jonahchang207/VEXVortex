@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Match Night Broadcast</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=Archivo+Narrow:wght@600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;font:15px/1.4 Archivo,sans-serif;color:#fff;background:#0B1020;position:relative}
+.waves{position:absolute;inset:0}
+.app{position:relative;height:100%;display:flex;flex-direction:column}
+header{height:60px;display:flex;align-items:center;gap:28px;padding:0 32px;background:#0B1020EE;border-bottom:1px solid #26314F}
+.brand{font:800 16px Archivo;letter-spacing:.08em}
+nav a{color:#A9B4CE;font-weight:600;margin-right:20px}nav a.on{color:#fff}
+.search{margin-left:auto;width:340px;height:36px;border-radius:18px;background:#16203A;display:flex;align-items:center;padding:0 16px;color:#A9B4CE}
+.ticker{height:36px;background:#FFC53D;color:#0B1020;display:flex;align-items:center;gap:36px;padding:0 32px;font:700 14px 'Archivo Narrow';text-transform:uppercase;white-space:nowrap}
+.ticker b{background:#0B1020;color:#FFC53D;padding:5px 12px;border-radius:3px}
+main{flex:1;padding:28px 32px;display:grid;grid-template-columns:1fr 380px;gap:28px}
+.bug{display:grid;grid-template-columns:1fr 180px 1fr;height:150px;border-radius:6px;overflow:hidden}
+.side{padding:22px 26px;display:flex;flex-direction:column;justify-content:center}
+.red{background:linear-gradient(90deg,#A82C26,#BF352E)}.blue{background:linear-gradient(90deg,#2A5CC0,#2550A8);text-align:right}
+.mid{background:#16203A;display:flex;flex-direction:column;align-items:center;justify-content:center;font:700 13px 'Archivo Narrow';letter-spacing:.1em;color:#A9B4CE}
+.mid .p{font:800 40px Archivo;color:#fff}
+.teams{font:800 26px Archivo}.sub{font-size:13px}
+.lt{display:flex;align-items:center;gap:16px;background:#16203A;border-left:5px solid #FFC53D;margin-top:14px;padding:14px 18px;border-radius:3px}
+.lt .n{font:700 22px 'Archivo Narrow';width:60px}.lt .x{margin-left:auto;font:800 22px Archivo}
+h3{font:700 13px 'Archivo Narrow';letter-spacing:.14em;color:#A9B4CE;margin:24px 0 6px}
+.panel{background:#16203A;border-radius:6px;padding:18px 20px;margin-bottom:16px}
+.lead{display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid #26314F}
+.big{font:800 46px Archivo;line-height:1}
+</style></head><body>
+<svg class="waves" viewBox="0 0 1440 900" preserveAspectRatio="none">
+<path d="M0 560 C260 510 520 620 780 570 S1240 510 1440 560 V900 H0Z" fill="#101833"/>
+<path d="M0 690 C280 650 560 740 820 700 S1240 640 1440 690 V900 H0Z" fill="#131D3D"/>
+<path d="M0 800 C300 770 600 840 900 810 S1300 770 1440 800 V900 H0Z" fill="#172347"/>
+</svg>
+<div class="app">
+<header><div class="brand">VEX VORTEX</div><nav><a class="on">Home</a><a>Search</a><a>Ranks</a><a>Settings</a></nav><div class="search">Search teams &amp; events</div></header>
+<div class="ticker"><b>LIVE</b><span>Santa Fe Christian League · Q11 on field</span><span>W. Michigan Mega Showdown · Final</span><span>Kern MS League · 73/73</span><span>Hong Kong Signature · tomorrow</span></div>
+<main><section>
+<h3>ON FIELD NOW · SANTA FE CHRISTIAN LEAGUE · QUALIFIER 11</h3>
+<div class="bug"><div class="side red"><div class="teams">179A · 71111S</div><div class="sub">Red alliance</div></div>
+<div class="mid">WIN ODDS<div class="p">29–71</div>MAIN FIELD · 2:11</div>
+<div class="side blue"><div class="teams">10410B · 8565A</div><div class="sub">Blue alliance</div></div></div>
+<h3>RESULTS</h3>
+<div class="lt"><div class="n">Q12</div><div>8301G · 8301A vs 179A · 8565D</div><div class="x">6 – 54</div></div>
+<div class="lt"><div class="n">Q10</div><div>8565B · 8565D vs 8301C · 8301E</div><div class="x">47 – 34</div></div>
+<div class="lt"><div class="n">Q9</div><div>10410A · 8301D vs 179W · 8565C</div><div class="x">42 – 42</div></div>
+</section>
+<aside><h3>YOUR NEXT EVENT · 56S</h3>
+<div class="panel"><div style="font:800 22px Archivo">Midcoast Maineiacs Turkey Bowl</div><div class="sub">Nov 21 · in 33 days · Searsport, ME</div></div>
+<h3>SEASON LEADERS</h3>
+<div class="panel"><div class="lead"><span>1 High-Q 1940A</span><b>32.7</b></div><div class="lead"><span>2 Carbon 1940H</span><b>30.8</b></div><div class="lead"><span>3 ARTEMIS 2468Y</span><b>30.2</b></div><div class="lead"><span>4 No Way 1698Z</span><b>29.3</b></div></div>
+<h3>MODEL RECORD</h3><div class="panel"><div class="big">66.7%</div><div class="sub">winners called · 5,944 matches</div></div>
+</aside></main></div></body></html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Departure Board</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;font:15px/1.4 Barlow,sans-serif;color:#F4F2EC;background:#0E0F11;position:relative}
+.waves{position:absolute;inset:0}
+.app{position:relative;height:100%;display:flex;flex-direction:column}
+header{height:58px;display:flex;align-items:center;gap:28px;padding:0 32px;border-bottom:1px solid #2A2D33;background:#0E0F11EE}
+.brand{font:700 18px 'Barlow Condensed';letter-spacing:.16em}
+nav a{color:#A3A8B2;font-weight:600;margin-right:20px}nav a.on{color:#F0A92B}
+.search{margin-left:auto;width:340px;height:36px;border:1px solid #3A3E46;border-radius:4px;display:flex;align-items:center;padding:0 12px;color:#A3A8B2}
+main{flex:1;padding:28px 32px;display:grid;grid-template-columns:1fr 360px;gap:28px}
+.board{background:#1B1D21;border:1px solid #2F3238;border-radius:6px;padding:18px}
+.title{display:flex;justify-content:space-between;font:600 13px 'Barlow Condensed';letter-spacing:.2em;color:#A3A8B2;margin-bottom:12px}
+.hd,.row{display:grid;grid-template-columns:90px 260px 260px 150px 1fr;gap:10px;align-items:center}
+.hd{font:600 12px 'Barlow Condensed';letter-spacing:.18em;color:#A3A8B2;padding:0 4px 8px}
+.row{padding:6px 4px;border-top:1px solid #2A2D33}
+.cells{display:flex;gap:3px}
+.c{width:22px;height:34px;background:#0E0F11;border-radius:3px;display:flex;align-items:center;justify-content:center;font:700 22px 'Barlow Condensed';position:relative}
+.c:after{content:'';position:absolute;left:0;right:0;top:50%;height:1px;background:#000}
+.t{font:600 20px 'Barlow Condensed';letter-spacing:.06em}
+.ra{border-left:3px solid #C9443B;padding-left:10px}.bl{border-left:3px solid #3E78D6;padding-left:10px}
+.lamp{display:inline-block;width:9px;height:9px;border-radius:50%;background:#F0A92B;margin-right:8px}
+.st{font:700 16px 'Barlow Condensed';letter-spacing:.14em}
+.amber{color:#F0A92B}.dim{color:#9AA0AA}
+.panel{background:#1B1D21;border:1px solid #2F3238;border-radius:6px;padding:18px;margin-bottom:18px}
+.k{font:600 12px 'Barlow Condensed';letter-spacing:.18em;color:#A3A8B2;margin-bottom:8px}
+.lead{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid #2A2D33;font:600 18px 'Barlow Condensed'}
+.big{font:700 52px 'Barlow Condensed';line-height:1}
+</style></head><body>
+<svg class="waves" viewBox="0 0 1440 900" preserveAspectRatio="none">
+<path d="M0 600 C260 560 520 650 780 610 S1240 560 1440 600 V900 H0Z" fill="#14161A"/>
+<path d="M0 730 C280 700 560 770 820 740 S1240 700 1440 730 V900 H0Z" fill="#181B20"/>
+</svg>
+<div class="app">
+<header><div class="brand">VEX VORTEX</div><nav><a class="on">Home</a><a>Search</a><a>Ranks</a><a>Settings</a></nav><div class="search">Search teams &amp; events</div></header>
+<main><section class="board">
+<div class="title"><span>SANTA FE CHRISTIAN LEAGUE · QUALIFICATIONS</span><span>13 / 23 PLAYED</span></div>
+<div class="hd"><span>MATCH</span><span>RED</span><span>BLUE</span><span>FIELD</span><span>STATUS</span></div>
+<div class="row"><div class="cells"><span class="c">Q</span><span class="c">1</span><span class="c">1</span></div><div class="t ra">179A · 71111S</div><div class="t bl">10410B · 8565A</div><div class="t">MAIN</div><div class="st amber"><span class="lamp"></span>ON FIELD · 29–71</div></div>
+<div class="row"><div class="cells"><span class="c">Q</span><span class="c">1</span><span class="c">3</span></div><div class="t ra">8301E · 10410A</div><div class="t bl">8301G · 8301B</div><div class="t">MAIN</div><div class="st">ON DECK · 70–30</div></div>
+<div class="row"><div class="cells"><span class="c">Q</span><span class="c">1</span><span class="c">4</span></div><div class="t ra">8565C · 8565A</div><div class="t bl">179W · 8565B</div><div class="t">SKILLS 1</div><div class="st">2:35 PM</div></div>
+<div class="row"><div class="cells"><span class="c">Q</span><span class="c">1</span><span class="c">6</span></div><div class="t ra">179A · 8301D</div><div class="t bl">8301E · 8565A</div><div class="t">SKILLS 1</div><div class="st">2:52 PM</div></div>
+<div class="row"><div class="cells"><span class="c">Q</span><span class="c">1</span><span class="c">2</span></div><div class="t ra">8301G · 8301A</div><div class="t bl">179A · 8565D</div><div class="t">SKILLS 1</div><div class="st dim">FINAL 6–54</div></div>
+<div class="row"><div class="cells"><span class="c">Q</span><span class="c">1</span><span class="c">0</span></div><div class="t ra">8565B · 8565D</div><div class="t bl">8301C · 8301E</div><div class="t">SKILLS 1</div><div class="st dim">FINAL 47–34</div></div>
+<div class="row"><div class="cells"><span class="c">Q</span><span class="c">0</span><span class="c">9</span></div><div class="t ra">10410A · 8301D</div><div class="t bl">179W · 8565C</div><div class="t">MAIN</div><div class="st dim">FINAL 42–42</div></div>
+</section>
+<aside><div class="panel"><div class="k">NEXT FOR 56S</div><div style="font:700 26px 'Barlow Condensed'">MIDCOAST MAINEIACS TURKEY BOWL</div><div class="dim">NOV 21 · IN 33 DAYS · SEARSPORT, ME</div></div>
+<div class="panel"><div class="k">SEASON LEADERS</div><div class="lead"><span>1 HIGH-Q 1940A</span><span>32.7</span></div><div class="lead"><span>2 CARBON 1940H</span><span>30.8</span></div><div class="lead"><span>3 ARTEMIS 2468Y</span><span>30.2</span></div></div>
+<div class="panel"><div class="k">MODEL RECORD</div><div class="big">66.7%</div><div class="dim">WINNERS CALLED · 5,944 MATCHES</div></div>
+</aside></main></div></body></html>

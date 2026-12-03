@@ -1,0 +1,91 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Engineering Notebook</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1440px;height:900px;overflow:hidden;font:15px/1.4 Barlow,sans-serif;color:#1C2B4A;background:#EEF3F8;position:relative}
+.waves{position:absolute;inset:0;z-index:0}
+.grid{position:absolute;inset:0;z-index:1;background:
+ repeating-linear-gradient(0deg,rgba(47,107,216,.10) 0 1px,transparent 1px 24px),
+ repeating-linear-gradient(90deg,rgba(47,107,216,.10) 0 1px,transparent 1px 24px),
+ repeating-linear-gradient(0deg,rgba(47,107,216,.16) 0 1px,transparent 1px 120px),
+ repeating-linear-gradient(90deg,rgba(47,107,216,.16) 0 1px,transparent 1px 120px)}
+.app{position:relative;z-index:2;height:100%;display:flex;flex-direction:column}
+header{height:56px;display:flex;align-items:center;gap:28px;padding:0 32px;background:rgba(243,246,249,.92);border-bottom:1.5px solid #1C2B4A}
+.brand{font:700 15px 'Barlow Semi Condensed';letter-spacing:.14em}
+nav a{font-weight:600;margin-right:22px;color:#566173}
+nav a.on{color:#1C2B4A;border-bottom:2px solid #1C2B4A;padding-bottom:16px}
+.search{margin-left:auto;width:360px;height:34px;border:1.5px solid #1C2B4A;border-radius:6px;display:flex;align-items:center;padding:0 12px;color:#566173;background:#fff}
+.search b{margin-left:auto;font-size:12px;border:1px solid #6E7A8E;border-radius:4px;padding:0 6px}
+main{flex:1;display:grid;grid-template-columns:360px 1fr 360px;gap:24px;padding:28px 32px}
+h2{font:700 13px 'Barlow Semi Condensed';letter-spacing:.16em;text-transform:uppercase;margin-bottom:12px;display:flex;gap:10px}
+h2 span{color:#566173}
+.page{background:#F9FBFD;border:1.5px solid #1C2B4A;border-radius:4px;padding:18px 20px;margin-bottom:20px}
+.stamp{display:inline-block;font:700 12px 'Barlow Semi Condensed';letter-spacing:.14em;border:1.5px solid #1C2B4A;padding:2px 8px;border-radius:3px;margin-bottom:10px}
+.big{font:700 24px Barlow;line-height:1.2;margin-bottom:6px}
+.muted{color:#566173}
+.pencil{color:#566173;border-bottom:1.5px dashed #6E7A8E}
+.hl{background:linear-gradient(transparent 20%,#F2D33C 20%,#F2D33C 85%,transparent 85%);padding:0 3px}
+.row{display:grid;grid-template-columns:70px 1fr 1fr 110px;align-items:center;gap:12px;padding:11px 0;border-top:1px solid #C9D3E0}
+.row:first-of-type{border-top:0}
+.q{font:700 14px 'Barlow Semi Condensed';letter-spacing:.06em}
+.r{border-left:3px solid #D8433B;padding-left:8px}.b{border-left:3px solid #2F6BD8;padding-left:8px}
+.odds{font-variant-numeric:tabular-nums;text-align:right}
+.ink{font-weight:700;font-variant-numeric:tabular-nums;text-align:right}
+.check{color:#2A8A4A;font-weight:700}.miss{color:#B5442E;font-weight:700}
+.bar{height:6px;border-radius:3px;background:linear-gradient(90deg,#D8433B 29%,#2F6BD8 29%);opacity:.45;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td{padding:8px 0;border-top:1px solid #C9D3E0}
+td.n{width:24px;color:#566173}
+.dot{display:inline-block;border-radius:50%;background:#1C2B4A;box-shadow:0 0 0 4px rgba(28,43,74,.15);margin-right:10px;vertical-align:middle}
+.score{font:700 44px Barlow;line-height:1}
+</style></head><body>
+<svg class="waves" viewBox="0 0 1440 900" preserveAspectRatio="none">
+<path d="M0 520 C240 470 480 580 720 530 S1200 470 1440 520 V900 H0Z" fill="#DCE7F2"/>
+<path d="M0 640 C260 600 520 690 760 650 S1220 590 1440 640 V900 H0Z" fill="#CFDDEC"/>
+<path d="M0 760 C300 720 560 800 820 770 S1240 720 1440 760 V900 H0Z" fill="#C2D3E6"/>
+<path d="M0 300 C300 270 600 330 900 300 S1300 260 1440 290" stroke="#C9D8EA" stroke-width="40" fill="none"/>
+</svg>
+<div class="grid"></div>
+<div class="app">
+<header><div class="brand">VEX VORTEX</div>
+<nav><a class="on">Home</a><a>Search</a><a>Ranks</a><a>Settings</a></nav>
+<div class="search">Search teams &amp; events<b>/</b></div></header>
+<main>
+<section>
+<h2>Next up <span>· 56S</span></h2>
+<div class="page"><div class="stamp">NOV 21 · IN 33 DAYS</div>
+<div class="big">Midcoast Maineiacs Turkey Bowl</div>
+<div class="muted">Searsport, Maine · 24 teams</div>
+<p style="margin-top:14px">Forecast: <span class="pencil">finish #6 of 24 · 41% to captain</span></p></div>
+<h2>Coming up</h2>
+<div class="page"><b>Leavitt Area HS Qualifier</b><div class="muted">Dec 12 · in 54 days · Turner, ME</div></div>
+<div class="page"><b>Monmouth Override Qualifier</b><div class="muted">Jan 30 · Monmouth, ME</div></div>
+</section>
+<section>
+<h2>Live today <span>· Santa Fe Christian League · 13 of 23 played</span></h2>
+<div class="page">
+<div class="row"><div class="q">Q11</div><div class="r">179A · 71111S</div><div class="b">10410B · <span class="hl">8565A</span></div><div class="odds pencil">29% – 71%</div></div>
+<div class="row"><div class="q">Q12</div><div class="r">8301G · 8301A</div><div class="b">179A · 8565D</div><div class="ink">6 – 54 <span class="check">✓</span></div></div>
+<div class="row"><div class="q">Q13</div><div class="r">8301E · 10410A</div><div class="b">8301G · 8301B</div><div class="odds pencil">70% – 30%</div></div>
+<div class="row"><div class="q">Q10</div><div class="r">8565B · 8565D</div><div class="b">8301C · 8301E</div><div class="ink">47 – 34 <span class="check">✓</span></div></div>
+<div class="row"><div class="q">Q9</div><div class="r">10410A · 8301D</div><div class="b">179W · 8565C</div><div class="ink">42 – 42 <span class="miss">✗</span></div></div>
+</div>
+<h2>Forecast</h2>
+<div class="page" style="display:flex;gap:40px">
+<div><div class="score">91%</div><div class="muted">title odds · 8565A + 179W</div></div>
+<div><div class="score pencil" style="border:0">8565A</div><div class="muted">projected #1 seed (78%)</div></div></div>
+</section>
+<section>
+<h2>Season leaders <span>· TrueSkill</span></h2>
+<div class="page"><table>
+<tr><td class="n">1</td><td><span class="dot" style="width:14px;height:14px"></span>High-Q 1940A</td><td style="text-align:right"><b>32.7</b></td></tr>
+<tr><td class="n">2</td><td><span class="dot" style="width:13px;height:13px"></span>Carbon 1940H</td><td style="text-align:right"><b>30.8</b></td></tr>
+<tr><td class="n">3</td><td><span class="dot" style="width:12px;height:12px"></span>ARTEMIS 2468Y</td><td style="text-align:right"><b>30.2</b></td></tr>
+<tr><td class="n">4</td><td><span class="dot" style="width:11px;height:11px"></span>No Way 1698Z</td><td style="text-align:right"><b>29.3</b></td></tr>
+<tr><td class="n">5</td><td><span class="dot" style="width:11px;height:11px"></span>Havoc 5069Y</td><td style="text-align:right"><b>28.9</b></td></tr>
+</table></div>
+<h2>Model record</h2>
+<div class="page"><div class="score">66.7%</div><div class="muted">3,964 of 5,944 winners called before the match · coin flip 50%</div></div>
+</section>
+</main></div></body></html>

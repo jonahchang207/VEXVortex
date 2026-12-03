@@ -1,0 +1,9 @@
+{
+  "name": "vex-vortex-web",
+  "private": true,
+  "description": "Prebuilt Flutter web output + the VEX API proxy function. Assembled by tool/build_web.ps1; deployed with the Vercel CLI.",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  }
+}
