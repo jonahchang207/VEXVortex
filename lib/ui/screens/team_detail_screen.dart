@@ -176,6 +176,11 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           leading: DetailPaneScope.closeButton(context),
           title: Text(team.number, maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.compare_arrows_rounded),
+              tooltip: 'Matchup',
+              onPressed: () => AppNav.openMatchup(context, red: [team.number]),
+            ),
             Builder(builder: (context) {
               final saved = ref
                   .watch(favoritesProvider.select(

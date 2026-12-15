@@ -13,6 +13,7 @@ import '../../providers/tournament_provider.dart';
 import '../layout/breakpoints.dart';
 import '../screens/auth_screen.dart';
 import '../screens/event_detail_screen.dart';
+import '../screens/matchup_screen.dart';
 import '../screens/shell.dart';
 import '../screens/team_detail_screen.dart';
 import '../screens/tournament_screen.dart';
@@ -105,6 +106,26 @@ GoRouter buildAppRouter({String? initialLocation}) {
                 },
               ),
             ],
+          ),
+          GoRoute(
+            path: 'matchup',
+            pageBuilder: (context, state) {
+              List<String> teams(String key) =>
+                  (state.uri.queryParameters[key] ?? '')
+                      .split(',')
+                      .map((t) => t.trim())
+                      .where((t) => t.isNotEmpty)
+                      .take(2)
+                      .toList();
+              return _detailPage(
+                state,
+                MatchupScreen(
+                  key: ValueKey('matchup-${state.uri.query}'),
+                  red: teams('red'),
+                  blue: teams('blue'),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: 'auth',

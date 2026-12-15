@@ -116,6 +116,14 @@ abstract final class AppNav {
     }
   }
 
+  /// The what-if matchup predictor, optionally prefilled with team numbers.
+  static void openMatchup(
+    BuildContext context, {
+    List<String> red = const [],
+    List<String> blue = const [],
+  }) =>
+      GoRouter.of(context).push(AppPaths.matchup(red: red, blue: blue));
+
   static void openAuth(BuildContext context) =>
       GoRouter.of(context).push(AppPaths.auth);
 

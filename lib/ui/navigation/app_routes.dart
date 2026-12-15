@@ -9,7 +9,8 @@
 ///   /team/{id or number}      Team detail (pushed page)
 ///   /event/{id}               Event detail (pushed page)
 ///   /event/{id}/tournament    Tournament Mode for that event
-///   /auth                     Sign in / create account
+///   /matchup?red=1698V,252A&blue=…  Matchup predictor (pushed page)
+///   /auth                    Sign in / create account
 ///
 /// On wide (≥1100 px) layouts Search and Ranks are master–detail splits; the
 /// selected team/event rides along as `team=` / `event=` on the tab's URL so
@@ -156,4 +157,17 @@ abstract final class AppPaths {
   static String event(int id) => '/event/$id';
   static String tournament(int eventId) => '/event/$eventId/tournament';
   static const auth = '/auth';
+
+  /// Matchup predictor, prefilled with team numbers (up to two per side).
+  static String matchup({
+    List<String> red = const [],
+    List<String> blue = const [],
+  }) {
+    String side(List<String> l) => l.map(Uri.encodeQueryComponent).join(',');
+    final q = [
+      if (red.isNotEmpty) 'red=${side(red)}',
+      if (blue.isNotEmpty) 'blue=${side(blue)}',
+    ];
+    return q.isEmpty ? '/matchup' : '/matchup?${q.join('&')}';
+  }
 }
