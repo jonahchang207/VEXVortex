@@ -1,6 +1,11 @@
 # VEX Vortex on the web — rebuild & redeploy
 
 **Production: https://vexvortex.jonahchang.com, hosted on the MacServer (2026-10-24).**
+
+> **Since 2026-12-15 deploys are automatic** — push to `dev`; CI tests it,
+> moves `main`, publishes a release, and the MacServer's updater installs it.
+> See [DEV_WORKFLOW.md](DEV_WORKFLOW.md). The PowerShell script below is the
+> old manual path (Windows PC), kept for reference.
 The Vercel setup described further down is retired.
 
 ```powershell

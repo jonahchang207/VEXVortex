@@ -31,3 +31,6 @@ ios/Flutter/ephemeral/
 
 # Agent worktrees (Claude Code)
 .claude/worktrees/
+
+# CI release bundles (deploy/ci/build_bundle.sh)
+dist/

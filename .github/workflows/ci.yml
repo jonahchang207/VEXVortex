@@ -1,0 +1,123 @@
+# dev → tests → main → MacServer.
+#
+# Every push and pull request runs the analyzer and the test suite. A push to
+# `dev` that passes them is built into a release bundle, `main` is moved
+# forward to exactly that commit (fast-forward only: main never gets code that
+# didn't pass here), and the bundle is published as a GitHub release, which the
+# MacServer's updater (deploy/macserver/vexvortex-update.sh) downloads and
+# installs within five minutes. See docs/DEV_WORKFLOW.md.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to the same PR replaces the older run; pushes to dev/main
+  # each finish (the release step checks it is still the newest commit).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FLUTTER_VERSION: 3.50.1
+
+jobs:
+  test:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      # Flutter 3.50 marks package:flutter/material.dart deprecated, so every
+      # file carries an info; warnings and errors still fail the build.
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+
+  bundle:
+    name: Build release bundle
+    needs: test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build web + predictor bundle
+        env:
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: bash deploy/ci/build_bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle
+          path: dist/
+          retention-days: 7
+
+  release:
+    name: Promote to main and publish
+    needs: bundle
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: bundle
+          path: dist
+      - name: Still the newest commit?
+        id: fresh
+        run: |
+          git fetch origin "${GITHUB_REF_NAME}"
+          tip=$(git rev-parse "origin/${GITHUB_REF_NAME}")
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "A newer commit ($tip) is on ${GITHUB_REF_NAME}; its run will release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Fast-forward main
+        if: steps.fresh.outputs.skip != 'true' && github.ref == 'refs/heads/dev'
+        # Fails (and publishes nothing) if main has commits dev doesn't.
+        run: git push origin "${GITHUB_SHA}:refs/heads/main"
+      - name: Publish release
+        if: steps.fresh.outputs.skip != 'true'
+        run: |
+          release=$(cat dist/release.txt)
+          gh release create "build-${release}" \
+            "dist/vexvortex-${release}.tgz" "dist/vexvortex-${release}.tgz.sha256" \
+            --target "${GITHUB_SHA}" \
+            --title "build ${release}" \
+            --notes "Commit ${GITHUB_SHA} (${GITHUB_REF_NAME}), tested by run ${GITHUB_RUN_ID}." \
+            --latest
+      - name: Keep the newest 10 releases
+        if: steps.fresh.outputs.skip != 'true'
+        run: |
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+          while read -r tag; do
+            [ -n "$tag" ] && gh release delete "$tag" --yes --cleanup-tag
+          done
