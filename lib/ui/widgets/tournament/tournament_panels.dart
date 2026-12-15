@@ -326,7 +326,7 @@ class _NoNextMatch extends StatelessWidget {
   }
 }
 
-/// Rank (red flaps: it is yours), its latest move, record, and
+/// Rank (green flaps: it is live), its latest move, record, and
 /// the model's odds for the next match.
 class _StandingStrip extends StatelessWidget {
   final LiveEventData data;
@@ -638,7 +638,7 @@ class _MyMatchRow extends StatelessWidget {
 
 // ───────────────────────────── PROJECTION ─────────────────────────────
 
-/// Where I stand now (red flaps — mine) and where the model expects
+/// Where I stand now (green flaps — live) and where the model expects
 /// me to finish, with the simulated odds behind it.
 class ProjectionPanel extends StatelessWidget {
   final ProjectionOutlook? projection;
