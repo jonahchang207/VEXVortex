@@ -268,18 +268,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           TapTarget(
                             onTap: () => notifier.update((s) =>
                                 s.copyWith(refreshIntervalSeconds: secs)),
-                            child: GlassChip(
-                              // Plain colour — GlassChip applies its own tint.
-                              color: settings.refreshIntervalSeconds == secs
-                                  ? theme.colorScheme.primary
-                                  : null,
+                            // A steel plate; the chosen one framed in red
+                            // (selected), not tinted — a wash muddies red.
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 120),
+                              curve: Curves.easeOut,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: glass.fillStrong,
+                                borderRadius:
+                                    const BorderRadius.all(Radius.circular(3)),
+                                border: Border.all(
+                                  color: settings.refreshIntervalSeconds == secs
+                                      ? theme.colorScheme.primary
+                                      : glass.border,
+                                ),
+                              ),
                               child: Text(
                                 secs >= 60 ? '${secs ~/ 60}m' : '${secs}s',
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   letterSpacing: 0.5,
                                   color: settings.refreshIntervalSeconds ==
                                           secs
-                                      ? null
+                                      ? glass.textPrimary
                                       : glass.textSecondary,
                                 ),
                               ),

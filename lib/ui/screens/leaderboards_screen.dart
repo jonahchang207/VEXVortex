@@ -1130,8 +1130,14 @@ class _BoardSearchField extends StatelessWidget {
         hintText: 'Search team number, name or school',
         prefixIcon: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: VortexGlyph(VortexGlyphKind.search,
-              size: 17, color: glass.textSecondary),
+          // Centred: the field is taller than the glyph's box now that it
+          // shares a row with the scope picker.
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: VortexGlyph(VortexGlyphKind.search,
+                size: 17, color: glass.textSecondary),
+          ),
         ),
         prefixIconConstraints:
             const BoxConstraints(minWidth: 41, minHeight: 38),
