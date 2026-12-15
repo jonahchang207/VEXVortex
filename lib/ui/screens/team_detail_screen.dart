@@ -20,6 +20,7 @@ import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import '../widgets/app_title.dart';
 import '../widgets/board_motion.dart';
+import '../widgets/board_tabs.dart';
 import '../widgets/common.dart';
 import '../widgets/competition_card.dart';
 import '../widgets/dot_mesh_background.dart';
@@ -227,29 +228,41 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                           _notesTab(),
                         ],
                       );
-            // Desktop (a wide page or pane): identity, seasons and sections
-            // in a sidebar, the section itself beside it.
+            // Desktop (a wide page or pane): identity, glance and seasons in
+            // a sidebar; the section tabs pinned on top of the section.
             if (desktop) {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 340,
+                    width: 320,
                     child: ListView(
-                      padding: EdgeInsets.fromLTRB(16, 4, 0, scrollEndPadding(context)),
+                      padding: EdgeInsets.fromLTRB(
+                          16, 4, 0, scrollEndPadding(context)),
                       children: [
                         header,
                         const SizedBox(height: 12),
                         _seasonGlance(),
                         const SizedBox(height: 12),
                         _seasonList(seasons, selected),
-                        const SizedBox(height: 12),
-                        _sideTabs(),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(child: view),
+                  const SizedBox(width: 16),
+                  // The sections bring their own 16 px side padding, so the
+                  // tab bar only keeps the window's right margin.
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(right: 16),
+                          child: _tabBar(),
+                        ),
+                        Expanded(child: view),
+                      ],
+                    ),
+                  ),
                 ],
               );
             }
@@ -262,7 +275,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                 ),
                 _seasonPicker(seasonsAsync, seasons, selected),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   child: _tabBar(),
                 ),
                 Expanded(child: view),
@@ -417,33 +430,12 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     );
   }
 
-  Widget _tabBar() {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    return GlassContainer(
-      padding: const EdgeInsets.all(4),
-      bevel: 12,
-      child: TabBar(
+  /// The section tabs: the board's shared underline bar, pinned above the
+  /// section on desktop and under the season picker on a phone.
+  Widget _tabBar() => BoardTabBar(
         controller: _tabs,
-        dividerHeight: 0,
-        // Same as the event page: labels keep their full width and scroll
-        // on a phone instead of clipping ("AWARD").
-        isScrollable: true,
-        tabAlignment: TabAlignment.start,
-        indicator: ShapeDecoration(
-          color: theme.colorScheme.primary.withValues(alpha: 0.16),
-          shape: const RoundedRectangleBorder(borderRadius: VortexShapes.chip),
-        ),
-        indicatorSize: TabBarIndicatorSize.tab,
-        labelColor: theme.colorScheme.primary,
-        unselectedLabelColor: glass.textSecondary,
-        labelStyle:
-            theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-        // 44 px: a full thumb target per tab.
-        tabs: [for (final (label, _) in _tabMeta) Tab(text: label, height: 44)],
-      ),
-    );
-  }
+        labels: [for (final (label, _) in _tabMeta) label],
+      );
 
   static const _tabMeta = [
     ('Events', Icons.event_rounded),
@@ -453,73 +445,10 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     ('Notes', Icons.edit_note_rounded),
   ];
 
-  /// The section list as a vertical sidebar menu (desktop).
-  Widget _sideTabs() {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    return GlassContainer(
-      padding: const EdgeInsets.all(6),
-      child: AnimatedBuilder(
-        animation: _tabs,
-        builder: (context, _) => Column(
-          children: [
-            for (final (i, (label, icon)) in _tabMeta.indexed)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 1),
-                child: Semantics(
-                  button: true,
-                  selected: _tabs.index == i,
-                  child: Material(
-                    color: _tabs.index == i
-                        ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                        : Colors.transparent,
-                    shape: const RoundedRectangleBorder(
-                        borderRadius: VortexShapes.chip),
-                    child: InkWell(
-                      customBorder: const RoundedRectangleBorder(
-                          borderRadius: VortexShapes.chip),
-                      onTap: () => _tabs.animateTo(i),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 44),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
-                          child: Row(
-                            children: [
-                              Icon(icon,
-                                  size: 19,
-                                  color: _tabs.index == i
-                                      ? theme.colorScheme.primary
-                                      : glass.textSecondary),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(label.toUpperCase(),
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      fontWeight: _tabs.index == i
-                                          ? FontWeight.w700
-                                          : FontWeight.w600,
-                                      color: _tabs.index == i
-                                          ? VortexColors.onTint(context,
-                                              theme.colorScheme.primary)
-                                          : glass.textPrimary,
-                                    )),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
   /// The selected season in numbers (desktop sidebar): rating, board rank,
   /// percentile, form trend and what is next — the Outlook tab's headline.
+  /// Two facts per line (a small caps label over its value) so the sidebar
+  /// stays short enough that identity, glance and seasons share one screen.
   Widget _seasonGlance() {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
@@ -528,27 +457,21 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
       builder: (context, snap) {
         final o = snap.data;
         if (o == null || o.rating == null) return const SizedBox.shrink();
-        Widget row(IconData icon, String label, String value) => Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Row(
-                children: [
-                  Icon(icon, size: 17, color: glass.textSecondary),
-                  const SizedBox(width: 10),
-                  Text(label,
-                      style: theme.textTheme.labelMedium
-                          ?.copyWith(color: glass.textSecondary)),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: BoardStat(value,
-                        textAlign: TextAlign.end,
-                        style: theme.textTheme.titleSmall
-                            ?.copyWith(fontWeight: FontWeight.w700)),
-                  ),
-                ],
-              ),
-            );
         final pct = o.percentile;
         final delta = o.formDelta;
+        final facts = <(String, String)>[
+          ('TRUESKILL', o.rating!.conservative.toStringAsFixed(1)),
+          if (o.rank != null) ('RANK', '#${o.rank} OF ${o.ratedTeams}'),
+          if (pct != null)
+            ('PERCENTILE', 'TOP ${((1 - pct) * 100).ceil().clamp(1, 100)}%'),
+          ('QUAL MATCHES', '${o.played}'),
+          if (delta != null)
+            ('FORM',
+                '${delta >= 0 ? '+' : '−'}${delta.abs().toStringAsFixed(1)}'),
+          if (o.next?.projectedRank != null)
+            ('PROJECTED NEXT',
+                '#${o.next!.projectedRank} OF ${o.next!.fieldSize}'),
+        ];
         return GlassContainer(
           onTap: () => _tabs.animateTo(3),
           child: Column(
@@ -559,26 +482,35 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                   'AT A GLANCE',
                   style: theme.textTheme.labelLarge?.copyWith(
                       letterSpacing: 1.8, color: glass.textSecondary)),
-              const SizedBox(height: 6),
-              row(Icons.insights_rounded, 'TRUESKILL',
-                  o.rating!.conservative.toStringAsFixed(1)),
-              if (o.rank != null)
-                row(Icons.leaderboard_rounded, 'RANK',
-                    '#${o.rank} OF ${o.ratedTeams}'),
-              if (pct != null)
-                row(Icons.percent_rounded, 'PERCENTILE',
-                    'TOP ${((1 - pct) * 100).ceil().clamp(1, 100)}%'),
-              row(Icons.sports_esports_rounded, 'QUAL MATCHES', '${o.played}'),
-              if (delta != null)
-                row(
-                    delta >= 0
-                        ? Icons.trending_up_rounded
-                        : Icons.trending_down_rounded,
-                    'FORM THIS SEASON',
-                    '${delta >= 0 ? '+' : '−'}${delta.abs().toStringAsFixed(1)}'),
-              if (o.next?.projectedRank != null)
-                row(Icons.flag_rounded, 'PROJECTED NEXT',
-                    '#${o.next!.projectedRank} OF ${o.next!.fieldSize}'),
+              const SizedBox(height: 12),
+              LayoutBuilder(builder: (context, box) {
+                final cell = (box.maxWidth - 12) / 2;
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    for (final (label, value) in facts)
+                      SizedBox(
+                        width: cell,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                    color: glass.textSecondary,
+                                    letterSpacing: 1.2)),
+                            const SizedBox(height: 2),
+                            BoardStat(value,
+                                style: theme.textTheme.titleSmall
+                                    ?.copyWith(fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                  ],
+                );
+              }),
             ],
           ),
         );
@@ -713,7 +645,17 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     final team = _team!;
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-      children: [ScoutNotesPanel(teamId: team.id, teamNumber: team.number)],
+      children: [
+        // A comfortable reading width on a wide window, left-aligned with
+        // the tabs.
+        Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: ScoutNotesPanel(teamId: team.id, teamNumber: team.number),
+          ),
+        ),
+      ],
     );
   }
 
@@ -831,16 +773,42 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
               GroupedColumn(children: [for (final e in list) row(e)]),
             ];
         final ranked = played.where((e) => byEvent[e.id] != null).length;
-        return ListView(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-          children: [
-            if (ahead.isNotEmpty) ...group('Upcoming', ahead),
-            if (played.isNotEmpty) ...group('Completed', played),
-            if (ranked > 0)
-              _Note('Rank and record are the team\'s qualification standing '
-                  'at each event.'),
-          ],
-        );
+        final note = ranked > 0
+            ? const _Note('Rank and record are the team\'s qualification '
+                'standing at each event.')
+            : null;
+        return LayoutBuilder(builder: (context, box) {
+          // Wide and both groups present: upcoming and completed sit side
+          // by side instead of one long column with empty row middles.
+          final twoUp =
+              box.maxWidth >= 820 && ahead.isNotEmpty && played.isNotEmpty;
+          return ListView(
+            padding:
+                EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+            children: [
+              if (twoUp)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: group('Upcoming', ahead))),
+                    const SizedBox(width: 16),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: group('Completed', played))),
+                  ],
+                )
+              else ...[
+                if (ahead.isNotEmpty) ...group('Upcoming', ahead),
+                if (played.isNotEmpty) ...group('Completed', played),
+              ],
+              ?note,
+            ],
+          );
+        });
       },
     );
   }
@@ -872,72 +840,101 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           );
         }
         final best = SeasonBestSkills.of(runs);
-        return ListView.builder(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-          itemCount: runs.length + 1,
-          itemBuilder: (context, i) {
-            if (i == 0) {
-              return best == null
-                  ? const SizedBox.shrink()
-                  : _seasonBest(best);
-            }
-            final j = i - 1;
-            final run = runs[j];
-            return GroupedRow(
-              index: j,
-              count: runs.length,
-              child: GlassContainer(
-                onTap: run.event.id != 0
-                    ? () => _openEvent(run.event.id)
-                    : null,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                bevel: 10,
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 52,
-                      child: Text(
-                        '${run.score}',
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
+        Widget runCard(SkillRun run) =>
+            GlassContainer(
+              onTap: run.event.id != 0
+                  ? () => _openEvent(run.event.id)
+                  : null,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              bevel: 10,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 52,
+                    child: Text(
+                      '${run.score}',
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            run.event.name.isEmpty ? '—' : run.event.name,
-                            style: theme.textTheme.bodyMedium,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            'RANK #${run.rank} · ${run.attempts} '
-                            'ATTEMPT${run.attempts == 1 ? '' : 'S'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelMedium
-                                ?.copyWith(color: glass.textSecondary),
-                          ),
-                        ],
-                      ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          run.event.name.isEmpty ? '—' : run.event.name,
+                          style: theme.textTheme.bodyMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          'RANK #${run.rank} · ${run.attempts} '
+                          'ATTEMPT${run.attempts == 1 ? '' : 'S'}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: glass.textSecondary),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    GlassChip(
-                      child: Text(
-                        run.typeLabel.toUpperCase(),
-                        style: theme.textTheme.labelSmall,
-                      ),
+                  ),
+                  const SizedBox(width: 8),
+                  GlassChip(
+                    child: Text(
+                      run.typeLabel.toUpperCase(),
+                      style: theme.textTheme.labelSmall,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             );
-          },
-        );
+        return LayoutBuilder(builder: (context, box) {
+          final pad =
+              EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context));
+          // Wide: two boards side by side, the best runs down the left.
+          if (box.maxWidth >= 760 && runs.length > 1) {
+            final half = (runs.length + 1) ~/ 2;
+            return ListView(
+              padding: pad,
+              children: [
+                if (best != null) _seasonBest(best),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                        child: GroupedColumn(children: [
+                      for (final r in runs.sublist(0, half)) runCard(r),
+                    ])),
+                    const SizedBox(width: 16),
+                    Expanded(
+                        child: GroupedColumn(children: [
+                      for (final r in runs.sublist(half)) runCard(r),
+                    ])),
+                  ],
+                ),
+              ],
+            );
+          }
+          return ListView.builder(
+            padding: pad,
+            itemCount: runs.length + 1,
+            itemBuilder: (context, i) {
+              if (i == 0) {
+                return best == null
+                    ? const SizedBox.shrink()
+                    : _seasonBest(best);
+              }
+              final j = i - 1;
+              return GroupedRow(
+                index: j,
+                count: runs.length,
+                child: runCard(runs[j]),
+              );
+            },
+          );
+        });
       },
     );
   }
@@ -1010,64 +1007,91 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
             message: 'No awards for this team in the selected season.',
           );
         }
-        return ListView.builder(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-          itemCount: awards.length,
-          itemBuilder: grouped(awards.length, (context, i) {
-            final a = awards[i];
-            return GlassContainer(
-              onTap:
-                  a.event.id != 0 ? () => _openEvent(a.event.id) : null,
-              margin: const EdgeInsets.only(bottom: 8),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              bevel: 10,
-              child: Row(
-                children: [
-                  const IconChip(icon: Icons.emoji_events_rounded),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(a.cleanTitle, style: theme.textTheme.titleSmall),
-                        if (a.event.name.isNotEmpty)
-                          Text(
-                            a.event.name,
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: glass.textSecondary),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        if (a.qualifications.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final q in a.qualifications)
-                                GlassChip(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  child: Text(
-                                    'QUALIFIES: ${q.toUpperCase()}',
-                                    style: theme.textTheme.labelSmall
-                                        ?.copyWith(
-                                      color: glass.textSecondary,
-                                    ),
+        Widget awardCard(Award a) {
+          return GlassContainer(
+            onTap:
+                a.event.id != 0 ? () => _openEvent(a.event.id) : null,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            bevel: 10,
+            child: Row(
+              children: [
+                const IconChip(icon: Icons.emoji_events_rounded),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(a.cleanTitle, style: theme.textTheme.titleSmall),
+                      if (a.event.name.isNotEmpty)
+                        Text(
+                          a.event.name,
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: glass.textSecondary),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      if (a.qualifications.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final q in a.qualifications)
+                              GlassChip(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                child: Text(
+                                  'QUALIFIES: ${q.toUpperCase()}',
+                                  style: theme.textTheme.labelSmall
+                                      ?.copyWith(
+                                    color: glass.textSecondary,
                                   ),
                                 ),
-                            ],
-                          ),
-                        ],
+                              ),
+                          ],
+                        ),
                       ],
-                    ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
+            ),
+          );
+        }
+        return LayoutBuilder(builder: (context, box) {
+          final pad =
+              EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context));
+          // Wide: two boards side by side, split down the middle.
+          if (box.maxWidth >= 760 && awards.length > 1) {
+            final half = (awards.length + 1) ~/ 2;
+            return ListView(
+              padding: pad,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                        child: GroupedColumn(children: [
+                      for (final a in awards.sublist(0, half)) awardCard(a),
+                    ])),
+                    const SizedBox(width: 16),
+                    Expanded(
+                        child: GroupedColumn(children: [
+                      for (final a in awards.sublist(half)) awardCard(a),
+                    ])),
+                  ],
+                ),
+              ],
             );
-          }),
-        );
+          }
+          return ListView.builder(
+            padding: pad,
+            itemCount: awards.length,
+            itemBuilder: grouped(awards.length, (context, i) => awardCard(awards[i])),
+          );
+        });
       },
     );
   }

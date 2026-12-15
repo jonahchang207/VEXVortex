@@ -47,7 +47,7 @@ class TeamOutlookSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final o = outlook;
     return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth >= 900;
+      final wide = constraints.maxWidth >= 760;
       final left = <Widget>[
         _rating(context).staggeredAppear(context, 0),
         if (o.next != null) ...[

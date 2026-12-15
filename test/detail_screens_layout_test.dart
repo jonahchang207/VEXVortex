@@ -179,16 +179,47 @@ class _FakeApi extends VexApiService {
       [_season];
 
   @override
-  Future<List<VexEvent>> getTeamEvents(int teamId, {int? seasonId}) async =>
-      [_event];
+  Future<List<VexEvent>> getTeamEvents(int teamId, {int? seasonId}) async => [
+        _event,
+        // One still ahead, so the Events tab has both groups (two-up when wide).
+        VexEvent(
+          id: 778,
+          sku: 'RE-V5RC-26-7778',
+          name: 'Springfield Spring Classic',
+          start: DateTime.utc(2099, 3, 7),
+          end: DateTime.utc(2099, 3, 8),
+          season: IdInfo(id: _season.id, name: ''),
+          program: const IdInfo(id: 1, name: 'V5RC'),
+          location: const Location(city: 'Springfield', region: 'IL'),
+        ),
+      ];
 
   @override
-  Future<List<SkillRun>> getTeamSkills(int teamId, {int? seasonId}) async =>
-      [for (final r in await getEventSkills(0)) if (r.team.id == 1) r];
+  Future<List<SkillRun>> getTeamSkills(int teamId, {int? seasonId}) async => [
+        for (final r in await getEventSkills(0))
+          if (r.team.id == 1) r,
+        // More runs, so the Skills tab splits into two boards when wide.
+        for (var i = 0; i < 5; i++)
+          SkillRun(
+              id: 900 + i,
+              event: IdInfo(id: 800 + i, name: 'Qualifier ${i + 1}'),
+              team: _ref(1),
+              type: i.isEven ? 'driver' : 'programming',
+              score: 60 + i,
+              attempts: 2),
+      ];
 
   @override
-  Future<List<Award>> getTeamAwards(int teamId, {int? seasonId}) async =>
-      getEventAwards(0);
+  Future<List<Award>> getTeamAwards(int teamId, {int? seasonId}) async => [
+        ...await getEventAwards(0),
+        for (var i = 0; i < 3; i++)
+          Award(
+            id: 50 + i,
+            event: IdInfo(id: 800 + i, name: 'Qualifier ${i + 1}'),
+            title: 'Tournament Champions (VRC/VEXU/VAIRC)',
+            teamWinners: [TeamAwardWinner(team: _ref(1))],
+          ),
+      ];
 
   @override
   Future<List<Ranking>> getTeamRankings(int teamId, {int? eventId}) async =>
@@ -273,7 +304,10 @@ void main() {
       }
       handle.dispose();
     });
+  }
 
+  // 1210 px is the owner's laptop: the desktop frame with the tabs on top.
+  for (final width in [320.0, 900.0, 1210.0, 1440.0]) {
     testWidgets('team page, every tab, fits at ${width.toInt()} px',
         (tester) async {
       await _pump(
@@ -282,8 +316,8 @@ void main() {
           TeamDetailScreen(
               team: (await _FakeApi().getEventTeams(0))[0]));
       expect(tester.takeException(), isNull);
-      for (final label in ['Skills', 'Awards', 'Outlook', 'Events']) {
-        final tab = find.text(width < 980 ? label : label.toUpperCase()).first;
+      for (final label in ['Skills', 'Awards', 'Outlook', 'Notes', 'Events']) {
+        final tab = find.text(label.toUpperCase()).first;
         await tester.ensureVisible(tab);
         await tester.pumpAndSettle();
         await tester.tap(tab);
