@@ -21,14 +21,20 @@ Widget webTooltip(String message, Widget child) =>
 Widget webSelectable(Widget child) =>
     kIsWeb ? _WebSelectable(child: child) : child;
 
-/// The [SelectionArea] is only live while its route is the top one. A page
-/// covered by another route is offstage and never laid out, but its
-/// SelectionArea keeps collecting selectables as data lands — and sorting
-/// them reads their transforms, which throws "RenderBox was not laid out"
-/// (seen in the browser console on a cold `/event/<id>/tournament` deep
+/// The [SelectionArea] is only live while the page is on screen. A page
+/// covered by a full-screen route goes offstage and is never laid out, but
+/// its SelectionArea keeps collecting selectables as data lands — and
+/// sorting them reads their transforms, which throws "RenderBox was not laid
+/// out" (seen in the browser console on a cold `/event/<id>/tournament` deep
 /// link, where the event page sits offstage under Tournament Mode). The
 /// child sits under a GlobalKey so toggling the area on/off reparents it
 /// with all its state (tabs, scroll, loaded data) intact.
+///
+/// "On screen" is the page's ticker mode, which the navigator turns off only
+/// for routes hidden under an opaque one. A sheet or dialog over the page
+/// leaves it on screen; dropping the area then tore down the selection
+/// containers of every list row under it ("Null check operator" from
+/// `_SelectionKeepAliveState.remove`) the moment a sheet opened.
 class _WebSelectable extends StatefulWidget {
   final Widget child;
   const _WebSelectable({required this.child});
@@ -43,11 +49,10 @@ class _WebSelectableState extends State<_WebSelectable> {
   @override
   Widget build(BuildContext context) {
     final content = KeyedSubtree(key: _subtree, child: widget.child);
-    // isCurrentOf registers a dependency, so this rebuilds when a route is
-    // pushed over (or popped off) this one. No route (a bare test harness)
-    // counts as current.
-    final current = ModalRoute.isCurrentOf(context) ?? true;
-    return current ? SelectionArea(child: content) : content;
+    // valuesOf registers a dependency, so this rebuilds when the page goes
+    // offstage under a full-screen route or comes back.
+    final onScreen = TickerMode.valuesOf(context).enabled;
+    return onScreen ? SelectionArea(child: content) : content;
   }
 }
 
