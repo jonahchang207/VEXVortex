@@ -16,6 +16,7 @@ import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import '../widgets/common.dart';
+import '../widgets/export_csv.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/leaderboard_tile.dart';
 import '../widgets/skeletons.dart';
@@ -384,12 +385,40 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
                             StaleDataBanner(lastUpdated: result.lastUpdated),
                       ),
                     ),
-                  if (_searching)
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      sliver: SliverToBoxAdapter(
-                          child: _resultCaption(rows.length, ranked.length)),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverToBoxAdapter(
+                      child: _exportRow(
+                        caption: _searching
+                            ? _resultCaption(rows.length, ranked.length)
+                            : null,
+                        button: ExportCsvButton(
+                          fileBase: '${scoped?.name ?? 'season'} skills '
+                              'top ${AppConstants.leaderboardLimit}',
+                          build: () => (
+                            [
+                              'Rank', 'Team number', 'Team name', 'Driver',
+                              'Programming', 'Combined', 'Driver attempts',
+                              'Programming attempts',
+                            ],
+                            [
+                              for (final (rank, s) in rows)
+                                [
+                                  rank,
+                                  s.team.name,
+                                  names[s.team.id],
+                                  s.driverBest,
+                                  s.programmingBest,
+                                  s.combined,
+                                  s.driverAttempts,
+                                  s.programmingAttempts,
+                                ],
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
+                  ),
                   if (wide && rows.isNotEmpty)
                     _stickyHeader(_skillsHeader(sort)),
                   if (rows.isEmpty)
@@ -622,9 +651,33 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                   sliver: SliverToBoxAdapter(
-                    child: _searching
-                        ? _resultCaption(rows.length, ranked.length)
-                        : info,
+                    child: _exportRow(
+                      caption: _searching
+                          ? _resultCaption(rows.length, ranked.length)
+                          : info,
+                      button: ExportCsvButton(
+                        fileBase:
+                            'trueskill top ${AppConstants.leaderboardLimit}',
+                        build: () => (
+                          [
+                            'Rank', 'Team number', 'Team name', 'TrueSkill',
+                            'Mu', 'Sigma', 'Matches',
+                          ],
+                          [
+                            for (final (rank, s) in rows)
+                              [
+                                rank,
+                                s.teamNumber,
+                                names[s.teamId],
+                                s.rating.conservative,
+                                s.rating.mu,
+                                s.rating.sigma,
+                                s.played,
+                              ],
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 if (wide && rows.isNotEmpty)
@@ -696,6 +749,16 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
           t?.location.display,
         ];
       });
+
+  /// The board's caption (or nothing) with the CSV export at the right end.
+  Widget _exportRow({Widget? caption, required Widget button}) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: caption ?? const SizedBox(height: 44)),
+          const SizedBox(width: 4),
+          button,
+        ],
+      );
 
   /// "3 of 100 teams match …" — a live region so a screen reader announces
   /// the new count as the user types.

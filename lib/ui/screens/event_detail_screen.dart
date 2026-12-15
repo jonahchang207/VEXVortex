@@ -32,6 +32,7 @@ import '../widgets/app_title.dart';
 import '../widgets/board_motion.dart';
 import '../widgets/common.dart';
 import '../widgets/dot_mesh_background.dart';
+import '../widgets/export_csv.dart';
 import '../widgets/flap.dart';
 import '../widgets/forecast_section.dart';
 import '../widgets/glass_container.dart';
@@ -1189,6 +1190,11 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
           _BoardCaption(
             'ALLIANCE SELECTION',
             trailing: '${rows.length} TEAMS',
+            action: ExportCsvButton(
+              fileBase: '${_event?.name ?? 'event'} picks',
+              build: () =>
+                  PicksBoard.csv(rows, _pickSort, _pickReversed, names),
+            ),
             note: preSchedule
                 ? 'No schedule yet: ranked by season form, so OPR and CCWM '
                     'are blank until results come in.'
@@ -1438,6 +1444,11 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                         ? '${rankings.length} TEAMS'
                         : '${quals.where((m) => m.hasResult).length} / '
                             '${quals.length} PLAYED',
+                    action: ExportCsvButton(
+                      fileBase: '${_event?.name ?? 'event'} rankings',
+                      build: () => RankingStatsBoard.csv(
+                          rows, _rankSort, _rankReversed, names),
+                    ),
                   ),
                 ],
               );
@@ -1695,16 +1706,52 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                 .valueOrNull ??
             const <int, String>{};
         final myTeamId = _myTeamId;
-        return ListView.builder(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-          itemCount: standings.length,
-          itemBuilder: grouped(standings.length, (context, i) => SkillsStandingTile(
-            rank: i + 1,
-            standing: standings[i],
-            teamName: names[standings[i].team.id],
-            highlighted: standings[i].team.id == myTeamId,
-            onTap: () => _openTeam(teamId: standings[i].team.id),
-          )),
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _BoardCaption(
+                'SKILLS STANDINGS',
+                trailing: '${standings.length} TEAMS',
+                action: ExportCsvButton(
+                  fileBase: '${_event?.name ?? 'event'} skills',
+                  build: () => (
+                    [
+                      'Rank', 'Team number', 'Team name', 'Driver',
+                      'Programming', 'Combined',
+                    ],
+                    [
+                      for (final (i, s) in standings.indexed)
+                        [
+                          i + 1,
+                          s.team.name,
+                          names[s.team.id],
+                          s.driverBest,
+                          s.programmingBest,
+                          s.combined,
+                        ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: ListView.builder(
+                padding:
+                    EdgeInsets.fromLTRB(16, 0, 16, scrollEndPadding(context)),
+                itemCount: standings.length,
+                itemBuilder: grouped(
+                    standings.length,
+                    (context, i) => SkillsStandingTile(
+                          rank: i + 1,
+                          standing: standings[i],
+                          teamName: names[standings[i].team.id],
+                          highlighted: standings[i].team.id == myTeamId,
+                          onTap: () => _openTeam(teamId: standings[i].team.id),
+                        )),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -1852,7 +1899,11 @@ class _BoardCaption extends StatelessWidget {
   final String trailing;
   final String? note;
 
-  const _BoardCaption(this.title, {this.trailing = '', this.note});
+  /// A control at the row's right end (the CSV export).
+  final Widget? action;
+
+  const _BoardCaption(this.title,
+      {this.trailing = '', this.note, this.action});
 
   @override
   Widget build(BuildContext context) {
@@ -1867,10 +1918,12 @@ class _BoardCaption extends StatelessWidget {
             style: theme.textTheme.labelLarge
                 ?.copyWith(letterSpacing: 1.4, color: glass.textPrimary));
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 16, 4, 10),
+      // The 44 px export target sits in the caption's own height, so the
+      // board starts about where it did without one.
+      padding: EdgeInsets.fromLTRB(4, action == null ? 16 : 6, 0, 10),
       child: LayoutBuilder(builder: (context, box) {
         final oneLine = box.maxWidth >= 520;
-        return Column(
+        final text = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (oneLine)
@@ -1885,6 +1938,17 @@ class _BoardCaption extends StatelessWidget {
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: glass.textSecondary)),
             ],
+          ],
+        );
+        if (action == null) return text;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+                child: Padding(
+                    padding: const EdgeInsets.only(top: 10, right: 4),
+                    child: text)),
+            action!,
           ],
         );
       }),

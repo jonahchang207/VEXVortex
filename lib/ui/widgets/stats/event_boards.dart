@@ -96,6 +96,43 @@ class RankingStatsBoard extends StatelessWidget {
                     : '#${r.projectedRank}',
       };
 
+  /// The board as a table, in its current order, with every column (not just
+  /// the ones that fit) and the team's name and number apart.
+  static (List<String>, List<List<Object?>>) csv(List<RankingRow> rows,
+      RankingSort sort, bool reversed, Map<int, String> names) {
+    final sorted = RankingRow.sort(rows, sort, reversed: reversed);
+    return (
+      [
+        'Rank', 'Team number', 'Team name', 'Wins', 'Losses', 'Ties', 'WP',
+        'AP', 'SP', 'Win %', 'Avg points', 'High score', 'Total points',
+        'OPR', 'DPR', 'CCWM', 'TrueSkill', 'Projected rank',
+      ],
+      [
+        for (final r in sorted)
+          [
+            r.rank > 0 ? r.rank : null,
+            r.ranking.team.name,
+            names[r.teamId],
+            r.ranking.wins,
+            r.ranking.losses,
+            r.ranking.ties,
+            r.ranking.wp,
+            r.ranking.ap,
+            r.ranking.sp,
+            r.winPct == null ? null : r.winPct! * 100,
+            r.averagePoints,
+            r.ranking.highScore,
+            r.ranking.totalPoints,
+            r.opr,
+            r.dpr,
+            r.ccwm,
+            r.trueSkillScore,
+            r.projectedRank,
+          ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final sorted = RankingRow.sort(rows, sort, reversed: reversed);
@@ -197,6 +234,36 @@ class PicksBoard extends StatelessWidget {
         PickSort.expectedWp => r.expectedWp.toStringAsFixed(1),
         PickSort.projected => '#${r.projectedRank}',
       };
+
+  /// The board as a table, in its current order, with every column and the
+  /// team's name and number apart.
+  static (List<String>, List<List<Object?>>) csv(List<PickRow> rows,
+      PickSort sort, bool reversed, Map<int, String> names) {
+    final sorted = PickRow.sort(rows, sort, reversed: reversed);
+    return (
+      [
+        'Projected rank', 'Team number', 'Team name', 'Pick score', 'Rating',
+        'CCWM', 'OPR', 'Skills combined', 'Skills rank', 'Captain %',
+        'Expected WP',
+      ],
+      [
+        for (final r in sorted)
+          [
+            r.projectedRank,
+            r.number,
+            names[r.teamId],
+            r.score,
+            r.rating,
+            r.ccwm,
+            r.opr,
+            r.skillsCombined,
+            r.skillsRank,
+            r.captainOdds == null ? null : r.captainOdds! * 100,
+            r.expectedWp,
+          ],
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
