@@ -12,6 +12,7 @@ import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import 'board_motion.dart';
+import 'common.dart';
 import 'flap.dart';
 import 'glass_container.dart';
 import 'leaderboard_tile.dart';
@@ -56,97 +57,23 @@ class _CardHeader extends StatelessWidget {
   }
 }
 
-/// Events being played right now, with each one's progress through its
-/// schedule. Straight from the server's predictor, which polls them live.
+/// Events being played right now: one line each — the name and how far
+/// through its schedule it is — under a thin progress rule. Straight from
+/// the server's predictor, which polls them live. Only events with matches
+/// still to play count as live, the same test the rest of the app uses.
 class LiveNowCard extends ConsumerWidget {
   final int max;
-  const LiveNowCard({super.key, this.max = 6});
+  const LiveNowCard({super.key, this.max = 5});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     final async = ref.watch(liveEventsProvider);
-    final today = (async.valueOrNull ?? const <LiveEventSummary>[])
-        .where((e) => e.event.isToday)
+    final live = (async.valueOrNull ?? const <LiveEventSummary>[])
+        .where((e) => e.event.isToday && e.matches > e.played)
         .toList();
-    // "Live" means matches still to play — the same test the island uses,
-    // so the two never disagree. Events whose schedule is done (or not yet
-    // posted) follow, muted, without a live dot.
-    final live = today.where((e) => e.matches > e.played).toList();
-    final quiet = today.where((e) => e.matches <= e.played).toList();
-    final shownQuiet = quiet.take((max - live.length).clamp(0, 3)).toList();
-    Widget row(LiveEventSummary e, {required bool isLive}) => InkWell(
-          borderRadius: VortexShapes.droplet,
-          onTap: () => AppNav.openEvent(context, event: e.event),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    if (isLive)
-                      const _LiveDot()
-                    else
-                      Icon(
-                          e.matches == 0
-                              ? Icons.schedule_rounded
-                              : Icons.check_circle_outline_rounded,
-                          size: 12,
-                          color: glass.textSecondary),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(e.event.name,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: isLive ? null : glass.textSecondary)),
-                    ),
-                  ],
-                ),
-                if (!isLive)
-                  Padding(
-                    // Under the name, aligned with it past the icon.
-                    padding: const EdgeInsets.only(left: 20, top: 2),
-                    child: Text(
-                      e.matches == 0
-                          ? 'No schedule yet'
-                          : 'All ${e.matches} matches played',
-                      style: theme.textTheme.labelSmall
-                          ?.copyWith(color: glass.textSecondary),
-                    ),
-                  ),
-                if (isLive) ...[
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: LinearProgressIndicator(
-                            value: e.progress,
-                            minHeight: 4,
-                            backgroundColor: glass.border,
-                            valueColor: const AlwaysStoppedAnimation(
-                                VortexColors.live),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '${e.played}/${e.matches} played',
-                        style: theme.textTheme.labelSmall
-                            ?.copyWith(color: glass.textSecondary),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
+    final more = live.length - max;
     return GlassContainer(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,26 +89,28 @@ class LiveNowCard extends ConsumerWidget {
                     child: Text('${live.length}',
                         style: theme.textTheme.labelSmall)),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 4),
           if (async.isLoading && async.value == null)
-            const SkeletonPulse(child: SkeletonTile())
-          else ...[
-            if (live.isEmpty)
-              Text('No matches being played right now.',
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: SkeletonPulse(child: SkeletonTile()),
+            )
+          else if (live.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('No matches being played right now.',
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: glass.textSecondary)),
-            for (final (i, e) in live.take(max).indexed) ...[
-              if (i > 0) Divider(height: 14, color: glass.border),
-              row(e, isLive: true),
-            ],
-            if (shownQuiet.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text('ALSO ON TODAY',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                      color: glass.textSecondary, letterSpacing: 1.2)),
-              const SizedBox(height: 4),
-              for (final e in shownQuiet) row(e, isLive: false),
-            ],
+            )
+          else ...[
+            for (final e in live.take(max)) _LiveRow(e),
+            if (more > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('+$more MORE LIVE',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                        color: glass.textSecondary, letterSpacing: 1.2)),
+              ),
           ],
         ],
       ),
@@ -189,11 +118,85 @@ class LiveNowCard extends ConsumerWidget {
   }
 }
 
-class _LiveDot extends StatelessWidget {
-  const _LiveDot();
+/// One live event: lamp, name, played/total, and a thin rule of progress.
+/// Press dips its opacity; nothing moves.
+class _LiveRow extends StatefulWidget {
+  final LiveEventSummary summary;
+
+  const _LiveRow(this.summary);
 
   @override
-  Widget build(BuildContext context) => const Lamp();
+  State<_LiveRow> createState() => _LiveRowState();
+}
+
+class _LiveRowState extends State<_LiveRow> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final e = widget.summary;
+    void press(bool down) {
+      if (_pressed != down) setState(() => _pressed = down);
+    }
+
+    return Listener(
+      onPointerDown: (_) => press(true),
+      onPointerUp: (_) => press(false),
+      onPointerCancel: (_) => press(false),
+      child: TapTarget(
+        onTap: () => AppNav.openEvent(context, event: e.event),
+        shape: VortexShapes.droplet,
+        semanticLabel: '${e.event.name}, ${e.played} of ${e.matches} played',
+        child: Opacity(
+          opacity: _pressed ? 0.7 : 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Lamp(),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(e.event.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall),
+                    ),
+                    const SizedBox(width: 12),
+                    Text('${e.played}/${e.matches}',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                            color: glass.textSecondary,
+                            fontFeatures: const [
+                              FontFeature.tabularFigures()
+                            ])),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.only(left: 16),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: e.progress,
+                      minHeight: 2,
+                      backgroundColor: glass.border,
+                      valueColor:
+                          const AlwaysStoppedAnimation(VortexColors.live),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// The season's top TrueSkill teams, with names.

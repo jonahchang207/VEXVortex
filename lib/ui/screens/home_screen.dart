@@ -13,8 +13,6 @@ import '../../providers/favorites_provider.dart';
 import '../../providers/home_providers.dart';
 import '../../providers/settings_provider.dart';
 import '../../providers/tournament_provider.dart';
-import '../../services/team_outlook_service.dart';
-import '../../utils/greetings.dart';
 import '../layout/breakpoints.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
@@ -65,11 +63,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Object? _byStateKey;
   Map<String, List<VexEvent>> _byState = const {};
 
-  // One greeting per visit: a pin tap mustn't reshuffle it.
-  final _greeting = Greetings.forNow();
-
-  // The phone sheet's resting detent fits its top block (handle, greeting,
-  // focused card) exactly. While that block holds an event card the height
+  // The phone sheet's resting detent fits its top block (handle, focused
+  // card) exactly. While that block holds an event card the height
   // only ever grows within a session, so hopping between pins doesn't make
   // the sheet bob; placeholders are taken as measured.
   double _focusHeight = 0;
@@ -500,10 +495,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     children: board.stateBoard(context),
                                   ),
                                 )
-                              else ...[
-                                _Greeting(_greeting),
+                              else
                                 ...board.focus(context),
-                              ],
                             ],
                           ),
                         ),
@@ -542,92 +535,105 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final left = leftW + 2 * gap;
     final right = rightShown ? rightW + 2 * gap : 0.0;
 
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: UsMap(
-            controller: _map,
-            pins: _pins,
-            seasonPins: _seasonPins,
-            selectedId: selection?.event.id,
-            onSelect: _select,
-            onStateTap: _pickState,
-            selectedStateId: states.selectedId,
-            stateCaption: states.caption,
-            overlayPadding: EdgeInsets.fromLTRB(left, 56, right, 0),
-          ),
-        ),
-        Positioned(
-          left: left,
-          right: rightShown ? right : gap,
-          top: gap,
-          child: _MapControls(
-            controller: _map,
-            showFraming: _pins.isNotEmpty || _seasonPins.isNotEmpty,
-          ),
-        ),
-        Positioned(
-          left: gap,
-          top: gap,
-          bottom: gap,
-          width: leftW,
-          child: _Slab(
-            child: RefreshIndicator(
-              onRefresh: _refresh,
-              child: ListView(
-                controller: _leftScroll,
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                children: [
-                  _Greeting(_greeting),
-                  ...board.focus(context),
-                  ...board.rest(context, includeSide: !expanded),
-                ],
+    // The slabs hug their content from the top and scroll only once it is
+    // taller than the window; the map's insets still reserve their columns.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxH = max(0.0, constraints.maxHeight - 2 * gap);
+
+        return Stack(
+          children: [
+            Positioned.fill(
+              child: UsMap(
+                controller: _map,
+                pins: _pins,
+                seasonPins: _seasonPins,
+                selectedId: selection?.event.id,
+                onSelect: _select,
+                onStateTap: _pickState,
+                selectedStateId: states.selectedId,
+                stateCaption: states.caption,
+                overlayPadding: EdgeInsets.fromLTRB(left, 56, right, 0),
               ),
             ),
-          ),
-        ),
-        // The season's side panels stay mounted under a state's board, so
-        // closing the state uncovers them as they were.
-        if (expanded)
-          Positioned(
-            right: gap,
-            top: gap,
-            bottom: gap,
-            width: _sideW,
-            child: _Slab(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                children: [
-                  for (final (i, w) in board.side().indexed) ...[
-                    if (i > 0) const SizedBox(height: 12),
-                    FlapDrop(index: i, child: w),
-                  ],
-                ],
+            Positioned(
+              left: left,
+              right: rightShown ? right : gap,
+              top: gap,
+              child: _MapControls(
+                controller: _map,
+                showFraming: _pins.isNotEmpty || _seasonPins.isNotEmpty,
               ),
             ),
-          ),
-        Positioned(
-          right: gap,
-          top: gap,
-          bottom: gap,
-          width: _stateW,
-          child: _Flyout(
-            child: stateOpen
-                ? _Slab(
-                    key: const ValueKey('state'),
-                    child: _StateSwap(
-                      id: board.pickedState!.id,
-                      child: ListView(
-                        controller: _stateScroll,
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                        children: board.stateBoard(context),
-                      ),
+            Positioned(
+              left: gap,
+              top: gap,
+              width: leftW,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxH),
+                child: _Slab(
+                  child: RefreshIndicator(
+                    onRefresh: _refresh,
+                    child: ListView(
+                      controller: _leftScroll,
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                      children: [
+                        ...board.focus(context),
+                        ...board.rest(context, includeSide: !expanded),
+                      ],
                     ),
-                  )
-                : const SizedBox.shrink(key: ValueKey('none')),
-          ),
-        ),
-      ],
+                  ),
+                ),
+              ),
+            ),
+            // The live column stays mounted under a state's board, so closing
+            // the state uncovers it as it was.
+            if (expanded)
+              Positioned(
+                right: gap,
+                top: gap,
+                width: _sideW,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxH),
+                  child: _Slab(
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                      children: [
+                        for (final (i, w) in board.side().indexed) ...[
+                          if (i > 0) const SizedBox(height: 12),
+                          FlapDrop(index: i, child: w),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              right: gap,
+              top: gap,
+              bottom: gap,
+              width: _stateW,
+              child: _Flyout(
+                child: stateOpen
+                    ? _Slab(
+                        key: const ValueKey('state'),
+                        child: _StateSwap(
+                          id: board.pickedState!.id,
+                          child: ListView(
+                            controller: _stateScroll,
+                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                            children: board.stateBoard(context),
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(key: ValueKey('none')),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -636,8 +642,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   static const _stateW = 360.0;
 
   // ── Actions ───────────────────────────────────────────────────────────────
-
-
 
   void _openDetail(BuildContext context, VexEvent event) =>
       AppNav.openEvent(context, event: event);
@@ -988,7 +992,9 @@ class _BoardContent {
     ];
   }
 
-  /// Everything under the focused card.
+  /// Everything under the focused card: your team, what's coming up, what's
+  /// live (on a phone or a narrow window — wide ones give it its own
+  /// column) and anything saved.
   List<Widget> rest(BuildContext context, {required bool includeSide}) {
     return [
       if (hasTeam) ...[
@@ -997,25 +1003,16 @@ class _BoardContent {
         ..._season(context),
       ] else
         ..._signatureBoard(context),
+      if (includeSide) ...[const SizedBox(height: 24), ...side()],
       ..._saved(context),
-      if (includeSide) ...[
-        const SectionHeader('Around the season'),
-        for (final (i, w) in side().indexed) ...[
-          if (i > 0) const SizedBox(height: 12),
-          w,
-        ],
-      ],
     ];
   }
 
-  /// The side column: what's live, the leaders, how the model is doing.
-  List<Widget> side() => const [
-    LiveNowCard(),
-    SeasonLeadersCard(),
-    SeasonRecordsCard(),
-    ScorecardCard(),
-  ];
+  /// The side column: what's live, nothing else.
+  List<Widget> side() => const [LiveNowCard()];
 
+  /// The next few competitions after the focused one, and a quiet way to
+  /// the rest. Finished events live on the team page, not here.
   List<Widget> _season(BuildContext context) {
     final result = eventsAsync.valueOrNull;
     if (result == null) return const [];
@@ -1026,24 +1023,32 @@ class _BoardContent {
     final events = result.data.where((e) => !shown.contains(e.id)).toList()
       ..sort(VexEvent.byTime);
     final ahead = events.where((e) => e.timePhase != 2).toList();
-    final played = events.where((e) => e.timePhase == 2).toList().reversed;
-    Widget row(VexEvent e) => CompetitionCard(
-      event: e,
-      heroTag: 'event-${e.id}',
-      onTap: () => state._openDetail(context, e),
-      onEnterTournamentMode: e.isToday
-          ? () => state._startTournament(context, e)
-          : null,
-    );
+    final team = ref.watch(myTeamProvider).valueOrNull?.data;
+    // More than three ahead, or anything already played: the rest is one
+    // tap away on the team page.
+    final hasMore = ahead.length > 3 || ahead.length < events.length;
     return [
       if (ahead.isNotEmpty) ...[
         SectionHeader('Coming up', trailing: _Count(ahead.length)),
-        GroupedColumn(children: [for (final e in ahead) row(e)]),
+        GroupedColumn(
+          children: [
+            for (final e in ahead.take(3))
+              CompetitionCard(
+                event: e,
+                heroTag: 'event-${e.id}',
+                onTap: () => state._openDetail(context, e),
+                onEnterTournamentMode: e.isToday
+                    ? () => state._startTournament(context, e)
+                    : null,
+              ),
+          ],
+        ),
       ],
-      if (played.isNotEmpty) ...[
-        SectionHeader('Earlier this season', trailing: _Count(played.length)),
-        GroupedColumn(children: [for (final e in played) row(e)]),
-      ],
+      if (hasMore && team != null)
+        _AllEventsLink(
+          count: result.data.length,
+          onTap: () => AppNav.openTeam(context, team: team),
+        ),
     ];
   }
 
@@ -1056,7 +1061,7 @@ class _BoardContent {
       const SectionHeader('Upcoming Signature events'),
       ...signature.when(
         data: (events) {
-          final list = events.where((e) => e.id != shown).take(10).toList();
+          final list = events.where((e) => e.id != shown).take(5).toList();
           if (list.isEmpty) {
             return const [
               EmptyState(
@@ -1123,7 +1128,7 @@ class _BoardContent {
         const SizedBox(height: 10),
         GroupedColumn(
           children: [
-            for (final event in events)
+            for (final event in events.take(3))
               CompetitionCard(
                 event: event,
                 onTap: () => state._openDetail(context, event),
@@ -1135,9 +1140,9 @@ class _BoardContent {
   }
 }
 
-/// Your team at a glance: the number on flaps, the model's season rating and
-/// where it ranks, form since the first event, the season record, and what
-/// the model expects at the next event.
+/// Your team at a glance, as little as that takes: the number on flaps and
+/// the name, then three figures — the season rating, where it ranks, and
+/// the record. Anything the data doesn't have is left out, not dashed.
 class _TeamPanel extends ConsumerWidget {
   const _TeamPanel();
 
@@ -1147,45 +1152,32 @@ class _TeamPanel extends ConsumerWidget {
     final glass = GlassPalette.of(context);
     final team = ref.watch(myTeamProvider).valueOrNull?.data;
     final outlookAsync = ref.watch(myOutlookProvider);
+    final recordAsync = ref.watch(mySeasonRecordProvider);
     final outlook = outlookAsync.valueOrNull;
-    final record = ref.watch(mySeasonRecordProvider).valueOrNull;
+    final record = recordAsync.valueOrNull;
 
     if (team == null) {
       return const SkeletonPulse(child: SkeletonTile());
     }
 
     final rating = outlook?.rating;
-    final pct = outlook?.percentile;
-    final delta = outlook?.formDelta;
-    final stats = <(String, String, String?)>[
+    final stats = <_StatData>[
       if (rating != null)
-        ('TRUESKILL', rating.conservative.toStringAsFixed(1), null),
+        _StatData('TRUESKILL', rating.conservative.toStringAsFixed(1)),
       if (outlook?.rank case final rank?)
-        (
-          'SEASON RANK',
+        _StatData(
+          'RANK',
           '#$rank',
-          outlook!.ratedTeams > 0
+          note: outlook!.ratedTeams > 0
               ? 'of ${_thousands(outlook.ratedTeams)}'
               : null,
         ),
-      if (pct != null) ('PERCENTILE', 'TOP ${_topPercent(pct)}', null),
-      if (delta != null)
-        (
-          'FORM',
-          '${delta >= 0 ? '+' : '−'}${delta.abs().toStringAsFixed(1)}',
-          'since first event',
-        ),
-      if (record != null && record.played > 0) ...[
-        (
-          'RECORD',
-          '${record.wins}-${record.losses}-${record.ties}',
-          '${record.events} event${record.events == 1 ? '' : 's'}',
-        ),
-        ('WIN RATE', '${(record.winRate! * 100).round()}%', null),
-        if (record.bestRank case final best?) ('BEST FINISH', '#$best', null),
-        if (record.highScore case final hs?) ('HIGH SCORE', '$hs', null),
-      ],
+      if (record != null && record.played > 0)
+        _StatData('RECORD', '${record.wins}-${record.losses}-${record.ties}'),
     ];
+    final loading =
+        (outlookAsync.isLoading && outlook == null) ||
+        (recordAsync.isLoading && record == null);
 
     return GlassContainer(
       onTap: () => AppNav.openTeam(context, team: team),
@@ -1212,9 +1204,21 @@ class _TeamPanel extends ConsumerWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          if (outlookAsync.isLoading && outlook == null && stats.isEmpty)
-            const SkeletonPulse(child: SkeletonTile())
+          const SizedBox(height: 12),
+          if (loading && stats.isEmpty)
+            // The row's height is reserved while the numbers land, so the
+            // board below doesn't move.
+            Stack(
+              children: [
+                const Opacity(
+                  opacity: 0,
+                  child: _StatRow([_StatData('TRUESKILL', '0', note: '0')]),
+                ),
+                const Positioned.fill(
+                  child: SkeletonPulse(child: SkeletonBox(radius: 4)),
+                ),
+              ],
+            )
           else if (stats.isEmpty)
             Text(
               'No rated matches yet this season.',
@@ -1223,30 +1227,7 @@ class _TeamPanel extends ConsumerWidget {
               ),
             )
           else
-            LayoutBuilder(
-              builder: (context, c) {
-                // A timetable grid: as many columns as fit at ~104 px.
-                final cols = max(2, min(4, (c.maxWidth / 104).floor()));
-                final w = (c.maxWidth - (cols - 1) * 12) / cols;
-                return Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    for (final (label, value, note) in stats)
-                      SizedBox(
-                        width: w,
-                        child: _Stat(label: label, value: value, note: note),
-                      ),
-                  ],
-                );
-              },
-            ),
-          if (outlook?.next case final next?) ...[
-            const SizedBox(height: 14),
-            Divider(height: 1, color: glass.border),
-            const SizedBox(height: 12),
-            _NextOutlook(next),
-          ],
+            _StatRow(stats),
         ],
       ),
     );
@@ -1255,67 +1236,36 @@ class _TeamPanel extends ConsumerWidget {
   static String _thousands(int n) => n >= 1000
       ? '${n ~/ 1000},${(n % 1000).toString().padLeft(3, '0')}'
       : '$n';
-
-  static String _topPercent(double percentile) {
-    final top = (1 - percentile) * 100;
-    if (top < 1) return '${max(0.1, top).toStringAsFixed(1)}%';
-    return '${top.ceil()}%';
-  }
 }
 
-/// "NEXT · `event`", then where the model rates the team in that field and
-/// where it projects the team to finish.
-class _NextOutlook extends StatelessWidget {
-  final NextEventOutlook next;
+class _StatData {
+  final String label;
+  final String value;
+  final String? note;
 
-  const _NextOutlook(this.next);
+  const _StatData(this.label, this.value, {this.note});
+}
+
+/// The stats side by side in equal columns, left-aligned.
+class _StatRow extends StatelessWidget {
+  final List<_StatData> stats;
+
+  const _StatRow(this.stats);
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    final label = theme.textTheme.labelSmall?.copyWith(letterSpacing: 1.4);
-    final parts = <String>[
-      if (next.fieldRatingRank case final r?)
-        'Rated #$r of ${next.ratedInField} in the field',
-      if (next.projectedRank case final p?)
-        'projected to finish #$p${next.fieldSize > 0 ? ' of ${next.fieldSize}' : ''}',
-      if (next.currentRank case final c?) 'ranked #$c now',
-    ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            if (next.live) ...[const Lamp(), const SizedBox(width: 6)],
-            Expanded(
-              child: Text(
-                next.live
-                    ? 'LIVE · ${next.event.name}'
-                    : 'NEXT · ${next.event.name}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: label?.copyWith(
-                  color: next.live ? VortexColors.live : null,
-                ),
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final s in stats)
+        Expanded(
+          child: _Stat(label: s.label, value: s.value, note: s.note),
         ),
-        if (parts.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            '${parts.join(', ')}.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: glass.textSecondary,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
+    ],
+  );
 }
 
+/// A small caps label over a figure in tabular numerals. The note line is
+/// always there (blank when there's no note) so every stat is one height.
 class _Stat extends StatelessWidget {
   final String label;
   final String value;
@@ -1335,22 +1285,25 @@ class _Stat extends StatelessWidget {
           style: theme.textTheme.labelSmall?.copyWith(letterSpacing: 1.4),
         ),
         const SizedBox(height: 2),
-        BoardStat(
-          value,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        if (note != null)
-          Text(
-            note!.toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: glass.textSecondary,
-              fontSize: 11.5,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: BoardStat(
+            value,
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+        ),
+        Text(
+          (note ?? ' ').toUpperCase(),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: glass.textSecondary,
+            fontSize: 11.5,
+          ),
+        ),
       ],
     );
   }
@@ -1623,16 +1576,59 @@ class _SheetHandle extends StatelessWidget {
   }
 }
 
-class _Greeting extends StatelessWidget {
-  final String text;
+/// "ALL 12 EVENTS →": a quiet text link under Coming up, to the team page
+/// where the whole season lives.
+class _AllEventsLink extends StatefulWidget {
+  final int count;
+  final VoidCallback onTap;
 
-  const _Greeting(this.text);
+  const _AllEventsLink({required this.count, required this.onTap});
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
-    child: Text(text, style: Theme.of(context).textTheme.headlineSmall),
-  );
+  State<_AllEventsLink> createState() => _AllEventsLinkState();
+}
+
+class _AllEventsLinkState extends State<_AllEventsLink> {
+  bool _pressed = false;
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return Listener(
+      onPointerDown: (_) => setState(() => _pressed = true),
+      onPointerUp: (_) => setState(() => _pressed = false),
+      onPointerCancel: (_) => setState(() => _pressed = false),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: TapTarget(
+          onTap: widget.onTap,
+          semanticLabel: 'All ${widget.count} events',
+          child: Opacity(
+            opacity: _pressed ? 0.7 : 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    'ALL ${widget.count} EVENTS →',
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      letterSpacing: 1.8,
+                      color: _hovered ? glass.textPrimary : glass.textSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// A count beside a section caption, on a small flap.
