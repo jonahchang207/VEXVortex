@@ -74,6 +74,13 @@ final eventFieldRatingsProvider = FutureProvider.family<
   return ref.watch(supabaseServiceProvider).getSeasonRatingsFor(seasonId, ids);
 });
 
+/// The season board's lines (its size, the #100 rating and the top-10%
+/// line), for an event's field strength. One read per season per session.
+final seasonCutoffsProvider = FutureProvider.family<SeasonCutoffs?, int>(
+  (ref, seasonId) =>
+      ref.watch(supabaseServiceProvider).getSeasonCutoffs(seasonId),
+);
+
 /// One team's OPR/DPR/CCWM at one (finished) event, ranked within its
 /// division. Reads the event's mirrored matches — one query — and is null
 /// when the event has no scored qualification matches for the team.

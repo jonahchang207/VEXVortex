@@ -299,6 +299,57 @@ class RoundProgress {
   const RoundProgress(this.label, this.played, this.total);
 }
 
+/// Where the season board draws its lines: the rating of the #100 team and
+/// of the team at the top-10% line (conservative TrueSkill, μ−3σ).
+class SeasonCutoffs {
+  /// Teams on the season board.
+  final int total;
+  final double? top100;
+  final double? topTenth;
+
+  const SeasonCutoffs({required this.total, this.top100, this.topTenth});
+
+  /// The board rank at the top-10% line (at least 1).
+  static int tenthRank(int total) => max(1, (total * 0.1).round());
+}
+
+/// How tough an event's field is, from the registered teams' season
+/// ratings: how many of the season's top 100 and top 10% are entered, and
+/// the average rating of the eight strongest (roughly the captains).
+class FieldStrength {
+  /// Registered teams with a season rating.
+  final int rated;
+  final int top100;
+  final int topTenth;
+  final double top8Average;
+
+  const FieldStrength({
+    required this.rated,
+    required this.top100,
+    required this.topTenth,
+    required this.top8Average,
+  });
+
+  /// Null for a field with fewer than four rated teams: too thin to say.
+  static FieldStrength? of(
+    Iterable<TrueSkillRating> field,
+    SeasonCutoffs cutoffs,
+  ) {
+    final c = [for (final r in field) r.conservative]
+      ..sort((a, b) => b.compareTo(a));
+    if (c.length < 4) return null;
+    int atLeast(double? line) =>
+        line == null ? 0 : c.where((v) => v >= line).length;
+    final top8 = c.take(8).toList();
+    return FieldStrength(
+      rated: c.length,
+      top100: atLeast(cutoffs.top100),
+      topTenth: atLeast(cutoffs.topTenth),
+      top8Average: top8.reduce((a, b) => a + b) / top8.length,
+    );
+  }
+}
+
 /// The event's at-a-glance numbers beyond the schedule count.
 class EventGlance {
   /// Highest alliance score in any played match.

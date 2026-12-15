@@ -10,6 +10,7 @@ import '../models/season.dart';
 import '../models/skill.dart';
 import '../models/team.dart';
 import '../services/forecast_service.dart' show ModelRecord;
+import 'event_stats.dart' show SeasonCutoffs;
 import '../utils/date_helpers.dart';
 import '../utils/trueskill.dart';
 import '../utils/logger.dart';
@@ -581,6 +582,43 @@ class SupabaseService {
     } catch (e) {
       log.w('getTeamSeasonRating failed: $e');
       return (null, 0, null, 0);
+    }
+  }
+
+  /// The season board's lines (see [SeasonCutoffs]): its size and the
+  /// conservative rating at rank 100 and at the top-10% line. Null when the
+  /// board can't be read.
+  Future<SeasonCutoffs?> getSeasonCutoffs(int seasonId) async {
+    if (!enabled) return null;
+    try {
+      final count = await _client
+          .from('trueskill_ratings')
+          .select('team_id')
+          .eq('season_id', seasonId)
+          .limit(1)
+          .count(CountOption.exact);
+      final total = count.count;
+      if (total == 0) return null;
+      Future<double?> at(int rank) async {
+        if (rank > total) return null;
+        final rows = await _client
+            .from('trueskill_ratings')
+            .select('conservative')
+            .eq('season_id', seasonId)
+            .order('conservative', ascending: false)
+            .range(rank - 1, rank - 1);
+        final v = rows.isEmpty ? null : rows.first['conservative'];
+        return v is num ? v.toDouble() : null;
+      }
+
+      final (top100, tenth) = await (
+        at(100),
+        at(SeasonCutoffs.tenthRank(total)),
+      ).wait;
+      return SeasonCutoffs(total: total, top100: top100, topTenth: tenth);
+    } catch (e) {
+      log.w('getSeasonCutoffs failed: $e');
+      return null;
     }
   }
 

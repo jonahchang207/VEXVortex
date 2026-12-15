@@ -791,6 +791,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
           numeric: true),
       if (_divisions.length > 1)
         _Fact('DIVISIONS', '${_divisions.length}', numeric: true),
+      if (teams != null) ..._fieldFacts(event, teams),
     ];
     if (_division != null) {
       if (bundle == null) {
@@ -847,6 +848,45 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               'qualification matches'));
     }
     return facts;
+  }
+
+  /// How tough the field is: registered teams from the season's top 100
+  /// and top 10%, and the average rating of its eight strongest. Appears
+  /// once the season ratings and the board's lines have loaded.
+  List<_Fact> _fieldFacts(VexEvent event, List<Team> teams) {
+    final registered = {
+      for (final t in teams)
+        if (t.registered != false) t.id,
+    };
+    if (registered.length < 4) return const [];
+    // Same key as the Teams tab, so the two share one read.
+    final ratings = ref
+        .watch(eventFieldRatingsProvider(
+            (event.season.id, teamNamesKey([for (final t in teams) t.id]))))
+        .valueOrNull;
+    final cutoffs = ref.watch(seasonCutoffsProvider(event.season.id)).valueOrNull;
+    if (ratings == null || cutoffs == null) return const [];
+    final field = FieldStrength.of(
+      [
+        for (final e in ratings.entries)
+          if (registered.contains(e.key)) e.value,
+      ],
+      cutoffs,
+    );
+    if (field == null) return const [];
+    return [
+      _Fact('SEASON TOP 100', '${field.top100}',
+          numeric: true,
+          hint: "Registered teams in the season's top 100 by TrueSkill"),
+      _Fact('SEASON TOP 10%', '${field.topTenth}',
+          numeric: true,
+          hint: 'Registered teams in the top 10% of the season\'s '
+              '${cutoffs.total} rated teams'),
+      _Fact('TOP-8 RATING', field.top8Average.toStringAsFixed(1),
+          numeric: true,
+          hint: 'Average season TrueSkill (μ−3σ) of the eight strongest '
+              'registered teams, roughly the alliance captains'),
+    ];
   }
 
   static void _addText(List<_Fact> facts, String label, String value) =>

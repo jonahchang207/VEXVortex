@@ -381,4 +381,48 @@ void main() {
       expect(TeamForecastView.of(f, 999), isNull);
     });
   });
+
+  group('field strength', () {
+    // σ = 1 everywhere, so each rating's conservative value is μ − 3.
+    TrueSkillRating r(double conservative) =>
+        TrueSkillRating(mu: conservative + 3, sigma: 1);
+    const cutoffs = SeasonCutoffs(total: 5000, top100: 30, topTenth: 20);
+
+    test('counts the season top 100 and top 10%, inclusive of the line', () {
+      final f = FieldStrength.of(
+        [r(35), r(30), r(25), r(20), r(19.9), r(5)],
+        cutoffs,
+      )!;
+      expect(f.rated, 6);
+      expect(f.top100, 2);
+      expect(f.topTenth, 4);
+    });
+
+    test('top-8 average takes the eight strongest only', () {
+      final f = FieldStrength.of(
+        [for (var i = 1; i <= 10; i++) r(i * 1.0)],
+        cutoffs,
+      )!;
+      // 10 + 9 + … + 3 = 52, over 8.
+      expect(f.top8Average, closeTo(6.5, 1e-9));
+    });
+
+    test('a field under four rated teams is too thin to call', () {
+      expect(FieldStrength.of([r(30), r(25), r(20)], cutoffs), isNull);
+    });
+
+    test('a season board without a line counts no one past it', () {
+      final f = FieldStrength.of(
+        [r(40), r(30), r(20), r(10)],
+        const SeasonCutoffs(total: 60, topTenth: 25),
+      )!;
+      expect(f.top100, 0);
+      expect(f.topTenth, 2);
+    });
+
+    test('the top-10% line sits at a whole rank, never zero', () {
+      expect(SeasonCutoffs.tenthRank(7038), 704);
+      expect(SeasonCutoffs.tenthRank(4), 1);
+    });
+  });
 }
