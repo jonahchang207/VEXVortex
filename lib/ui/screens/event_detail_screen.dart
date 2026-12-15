@@ -989,7 +989,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     final glass = GlassPalette.of(context);
     final style = theme.textTheme.titleSmall?.copyWith(
       fontWeight: FontWeight.w700,
-      color: f.lit ? theme.colorScheme.primary : glass.textPrimary,
+      // Lit = live: the green lamp's colour, not the selection red.
+      color: f.lit ? VortexColors.live : glass.textPrimary,
     );
     final align = alignEnd ? TextAlign.end : TextAlign.start;
     final Widget text = f.numeric

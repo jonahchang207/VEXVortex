@@ -22,7 +22,8 @@ abstract final class Breakpoints {
   static const double medium = 700;
   static const double expanded = 1100;
 
-  /// Content caps: line lengths and cards never stretch edge to edge.
+  /// Content caps for when the window width isn't known; [contentMax]
+  /// uses nearly the whole window otherwise.
   static const double mediumContentMax = 860;
   static const double expandedContentMax = 1280;
 
@@ -43,19 +44,22 @@ abstract final class Breakpoints {
   }
 
   /// Content cap for a layout, or null for the uncapped phone layout.
-  /// Wide windows get a fluid cap — 90 % of the window, between the
-  /// expanded minimum and [ultraContentMax] — so a 1080p or 1440p monitor is
-  /// actually used instead of framing a 1280 px column in empty river.
+  /// Desktop windows get a fluid cap — 96 % of the window, up to
+  /// [ultraContentMax] — so the screen is used instead of framing a column
+  /// in empty river; pages split wide space into columns themselves.
   static double? contentMax(LayoutSize size, [double? windowWidth]) =>
       switch (size) {
         LayoutSize.compact => null,
-        LayoutSize.medium => mediumContentMax,
+        // A mid-size window is narrow already: give pages nearly all of it.
+        LayoutSize.medium => windowWidth == null
+            ? mediumContentMax
+            : (windowWidth * 0.96).clamp(mediumContentMax, expanded),
         LayoutSize.expanded => windowWidth == null
             ? expandedContentMax
-            : (windowWidth * 0.9).clamp(expandedContentMax, ultraContentMax),
+            : (windowWidth * 0.96).clamp(expandedContentMax, ultraContentMax),
       };
 
-  static const double ultraContentMax = 1760;
+  static const double ultraContentMax = 1920;
 
   /// Desktop text/density scale: 1.0 up to a 1440 px window, growing gently
   /// to 1.12 at 2200 px+, so type keeps a comfortable reading size on big
