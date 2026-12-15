@@ -108,8 +108,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(tester.takeException(), isNull);
-    expect(find.text('Ranks'), findsOneWidget);
-    expect(find.text('Matches'), findsOneWidget);
+    expect(find.text('RANKS'), findsOneWidget);
+    expect(find.text('MATCHES'), findsOneWidget);
     await unmount(tester, rig);
   });
 
@@ -118,7 +118,7 @@ void main() {
     final rig = await pumpBoard(tester, size: const Size(1440, 900));
     expect(tester.takeException(), isNull);
     final panel = tester.getTopLeft(find.text('NEXT MATCH'));
-    final tabs = tester.getTopLeft(find.text('Ranks'));
+    final tabs = tester.getTopLeft(find.text('RANKS'));
     expect(tabs.dx, greaterThan(panel.dx + 300));
     expect(find.text('ALLIANCE SELECTION OUTLOOK'), findsOneWidget);
     expect(find.text('PICKS BOARD'), findsOneWidget);

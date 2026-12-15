@@ -156,10 +156,29 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// (Search with no detail open on a wide window); one everywhere else.
   int _columnsFor(double width) => width >= 900 ? 2 : 1;
 
-  // Results read as a board: one panel, a row per team or event, at every
-  // width (the column count is kept for the call sites' signature).
-  Widget _cards(List<Widget> cards, int columns) =>
-      GroupedColumn(children: cards);
+  /// Results read as a board: one grouped panel per column. With more than
+  /// one column the cards are dealt column-major (the first ⌈n/c⌉ down the
+  /// left), so reading order runs down each board, not across rows.
+  Widget _cards(List<Widget> cards, int columns) {
+    if (columns <= 1 || cards.length < 2) return GroupedColumn(children: cards);
+    final per = (cards.length / columns).ceil();
+    final cols = <List<Widget>>[
+      for (var c = 0; c < columns; c++)
+        cards.sublist(
+          (c * per).clamp(0, cards.length),
+          ((c + 1) * per).clamp(0, cards.length),
+        ),
+    ]..removeWhere((c) => c.isEmpty);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, col) in cols.indexed) ...[
+          if (i > 0) const SizedBox(width: 16),
+          Expanded(child: GroupedColumn(children: col)),
+        ],
+      ],
+    );
+  }
 
   /// Shown before anything is typed: search hint + upcoming Signature events.
   Widget _idleBody(int columns) {
@@ -207,11 +226,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Widget _body(SearchResults results) => LayoutBuilder(
-        builder: (context, constraints) =>
-            _bodyFor(results, _columnsFor(constraints.maxWidth)),
+        builder: (context, constraints) => _bodyFor(
+            results, _columnsFor(constraints.maxWidth), constraints.maxWidth),
       );
 
-  Widget _bodyFor(SearchResults results, int columns) {
+  Widget _bodyFor(SearchResults results, int columns, double width) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
 
@@ -258,10 +277,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       );
     }
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(16, 4, 16, scrollEndPadding(context)),
-      children: [
-        if (results.teams.isNotEmpty) ...[
+    final hasTeams = results.teams.isNotEmpty;
+    final hasEvents =
+        results.currentEvents.isNotEmpty || results.pastEvents.isNotEmpty;
+
+    /// The Teams header + board, split into [cols] columns of rows.
+    List<Widget> teamsSection(int cols) => [
           const SectionHeader('Teams'),
           _cards([
             for (final (i, team) in results.teams.indexed)
@@ -331,8 +352,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ),
               ).staggeredAppear(context, i),
-          ], columns),
-        ],
+          ], cols),
+        ];
+
+    /// "Events — This Season" then "Past Events", each header + board.
+    List<Widget> eventsSections(int cols) => [
         if (results.currentEvents.isNotEmpty) ...[
           const SectionHeader('Events — This Season'),
           _cards([
@@ -342,7 +366,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 heroTag: 'event-${event.id}',
                 onTap: () => AppNav.openEvent(context, event: event),
               ).staggeredAppear(context, i),
-          ], columns),
+          ], cols),
         ],
         if (results.pastEvents.isNotEmpty) ...[
           const SectionHeader('Past Events'),
@@ -353,8 +377,34 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 heroTag: 'event-${event.id}',
                 onTap: () => AppNav.openEvent(context, event: event),
               ).staggeredAppear(context, i),
-          ], columns),
+          ], cols),
         ],
+        ];
+
+    // Two top-aligned columns (teams | events) once the pane is wide enough
+    // to give each a readable board; otherwise today's stacked order, with
+    // a single kind of result free to use the 2-up rows.
+    final padding = EdgeInsets.fromLTRB(16, 4, 16, scrollEndPadding(context));
+    if (width >= 1000 && hasTeams && hasEvents) {
+      return ListView(
+        padding: padding,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: Column(children: teamsSection(1))),
+              const SizedBox(width: 16),
+              Expanded(child: Column(children: eventsSections(1))),
+            ],
+          ),
+        ],
+      );
+    }
+    return ListView(
+      padding: padding,
+      children: [
+        if (hasTeams) ...teamsSection(columns),
+        ...eventsSections(columns),
       ],
     );
   }

@@ -46,13 +46,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final team = ref.watch(myTeamProvider).valueOrNull?.data;
     final signedIn = ref.watch(signedInProvider);
 
-    return SafeArea(
-      bottom: false,
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-        children: [
-          Text('Settings', style: theme.textTheme.headlineMedium),
-
+    final account = <Widget>[
           // ---- Account -----------------------------------------------------
           const SectionHeader('Account'),
           GlassContainer(
@@ -121,7 +115,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ],
                   ),
           ),
+    ];
 
+    final myTeam = <Widget>[
           // ---- Account / team --------------------------------------------
           const SectionHeader('My Team'),
           GlassContainer(
@@ -168,11 +164,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+    ];
 
+    final scouting = <Widget>[
           // ---- Scouting --------------------------------------------------
           const SectionHeader('Scouting group'),
           const ScoutGroupCard(),
+    ];
 
+    final notifications = <Widget>[
           // ---- Notifications -----------------------------------------------
           const SectionHeader('Notifications'),
           if (!NotificationService.supported)
@@ -227,7 +227,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+    ];
 
+    final tournament = <Widget>[
           // ---- Tournament mode ----------------------------------------------
           const SectionHeader('Tournament Mode'),
           if (!signedIn && !kIsWeb)
@@ -289,7 +291,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+    ];
 
+    final liveActivity = <Widget>[
           // ---- Live Activities ----------------------------------------------
           const SectionHeader('Dynamic Island'),
           if (!LiveActivityService.supported)
@@ -329,7 +333,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+    ];
 
+    final connection = <Widget>[
           // ---- Connection ---------------------------------------------------
           const SectionHeader('Connection'),
           GlassContainer(
@@ -355,19 +361,80 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+    ];
 
-          const SizedBox(height: 24),
-          Center(
-            child: Text(
-              'VEX Vortex 1.0.0 · data: VEX Events API + Supabase',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: glass.textSecondary),
-            ),
-          ),
-        ],
+    final footer = <Widget>[
+      const SizedBox(height: 24),
+      Center(
+        child: Text(
+          'VEX Vortex 1.0.0 · data: VEX Events API + Supabase',
+          style: theme.textTheme.bodySmall?.copyWith(color: glass.textSecondary),
+        ),
+      ),
+    ];
+
+    return SafeArea(
+      bottom: false,
+      // Two columns decided from the page's OWN width (it can be handed the
+      // full desktop content width or a narrow pane): the account and team
+      // groups left, the device and live-event groups right, each column as
+      // tall as its content. One column, today's order, below that.
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final title = Text('Settings', style: theme.textTheme.headlineMedium);
+          final padding =
+              EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context));
+          if (constraints.maxWidth >= 1000) {
+            return ListView(
+              padding: padding,
+              children: [
+                title,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [...account, ...myTeam, ...scouting],
+                      ),
+                    ),
+                    const SizedBox(width: 24),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ...notifications,
+                          ...tournament,
+                          ...liveActivity,
+                          ...connection,
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                ...footer,
+              ],
+            );
+          }
+          return ListView(
+            padding: padding,
+            children: [
+              title,
+              ...account,
+              ...myTeam,
+              ...scouting,
+              ...notifications,
+              ...tournament,
+              ...liveActivity,
+              ...connection,
+              ...footer,
+            ],
+          );
+        },
       ),
     );
   }
+
 
   /// Placeholder card shown for advanced features while signed out.
   Widget _lockedCard(String featureName) {

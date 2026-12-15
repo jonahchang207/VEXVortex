@@ -15,6 +15,7 @@ import '../layout/breakpoints.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
+import '../widgets/board_tabs.dart';
 import '../widgets/common.dart';
 import '../widgets/export_csv.dart';
 import '../widgets/glass_container.dart';
@@ -138,7 +139,6 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
 
     return SafeArea(
       bottom: false,
@@ -163,42 +163,18 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GlassContainer(
-              padding: const EdgeInsets.all(4),
-              bevel: 12,
-              child: TabBar(
-                controller: _tabs,
-                dividerHeight: 0,
-                indicator: ShapeDecoration(
-                  color: theme.colorScheme.primary.withValues(alpha: 0.16),
-                  shape: const RoundedRectangleBorder(
-                      borderRadius: VortexShapes.chip),
-                ),
-                indicatorSize: TabBarIndicatorSize.tab,
-                labelColor: theme.colorScheme.primary,
-                unselectedLabelColor: glass.textSecondary,
-                labelStyle: theme.textTheme.labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                tabs: const [
-                  Tab(text: 'Skills runs', height: 40),
-                  Tab(text: 'TrueSkill', height: 40),
-                ],
-              ),
-            ),
+          // Open tab in ink over a red rule; labels line up with the content
+          // edge and the hairline runs the pane's full width. Spread on a
+          // phone, where two tabs share the row.
+          BoardTabBar(
+            controller: _tabs,
+            labels: const ['Skills runs', 'TrueSkill'],
+            spread: !context.layoutSize.hasRail,
           ),
           // Fixed above the boards: it never scrolls away with them.
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: _BoardSearchField(
-                controller: _search,
-                onChanged: _onQueryChanged,
-                onClear: _clearQuery,
-              ),
-            ),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: _controls(),
           ),
           Expanded(
             child: TabBarView(
@@ -214,6 +190,98 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
     );
   }
 
+  /// Team search and (on the Skills tab) the season/event scope, in one
+  /// fixed row from 700 px of width: search 2 parts, scope 3, both 48 high
+  /// so the row never changes height between tabs. Narrower, they stack.
+  /// TrueSkill has no scope, so its search takes the whole row.
+  Widget _controls() => LayoutBuilder(
+        builder: (context, constraints) => ListenableBuilder(
+          listenable: _tabs,
+          builder: (context, _) {
+            final skills = _tabs.index == 0;
+            final search = SizedBox(
+              height: _controlHeight,
+              child: _BoardSearchField(
+                controller: _search,
+                onChanged: _onQueryChanged,
+                onClear: _clearQuery,
+              ),
+            );
+            if (constraints.maxWidth >= 700) {
+              return Row(
+                children: [
+                  Expanded(flex: skills ? 2 : 1, child: search),
+                  if (skills) ...[
+                    const SizedBox(width: 12),
+                    Expanded(flex: 3, child: _scopePicker()),
+                  ],
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 460),
+                    child: search,
+                  ),
+                ),
+                if (skills) ...[
+                  const SizedBox(height: 8),
+                  _scopePicker(),
+                ],
+              ],
+            );
+          },
+        ),
+      );
+
+  static const double _controlHeight = 48;
+
+  /// Which events the skills board reads: the season's Signature/Worlds and
+  /// the user's own events, or one event.
+  Widget _scopePicker() {
+    final glass = GlassPalette.of(context);
+    final theme = Theme.of(context);
+    final scoped = ref.watch(leaderboardEventProvider);
+    final choices = ref.watch(leaderboardScopeChoicesProvider);
+    return SizedBox(
+      height: _controlHeight,
+      child: GlassContainer(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        bevel: 10,
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<VexEvent?>(
+            value: scoped,
+            isExpanded: true,
+            dropdownColor: theme.brightness == Brightness.dark
+                ? VortexColors.graphite
+                : VortexColors.paper,
+            style: theme.textTheme.bodyMedium,
+            icon: Icon(Icons.unfold_more_rounded,
+                color: glass.textSecondary, size: 18),
+            items: [
+              const DropdownMenuItem<VexEvent?>(
+                value: null,
+                child: Text('Season — Signature, Worlds & my events'),
+              ),
+              for (final e in choices)
+                DropdownMenuItem<VexEvent?>(
+                  value: e,
+                  child: Text(e.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: (e) =>
+                ref.read(leaderboardEventProvider.notifier).state = e,
+          ),
+        ),
+      ),
+    );
+  }
+
   /// Whether this width gets the desktop board: columns under a sticky,
   /// sortable header. Matches the point where the rows themselves switch to
   /// their columnar layout (list padding 32 + row padding 24).
@@ -223,42 +291,9 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
     final glass = GlassPalette.of(context);
     final theme = Theme.of(context);
     final scoped = ref.watch(leaderboardEventProvider);
-    final choices = ref.watch(leaderboardScopeChoicesProvider);
     final standingsAsync = ref.watch(skillsLeaderboardProvider);
     final sort = ref.watch(skillsSortProvider);
     final myNumber = ref.watch(settingsProvider.select((s) => s.teamNumber));
-
-    final scopePicker = GlassContainer(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      bevel: 10,
-      margin: const EdgeInsets.only(bottom: 8),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<VexEvent?>(
-          value: scoped,
-          isExpanded: true,
-          dropdownColor: theme.brightness == Brightness.dark
-              ? VortexColors.graphite
-              : VortexColors.paper,
-          style: theme.textTheme.bodyMedium,
-          icon: Icon(Icons.unfold_more_rounded,
-              color: glass.textSecondary, size: 18),
-          items: [
-            const DropdownMenuItem<VexEvent?>(
-              value: null,
-              child: Text('Season — Signature, Worlds & my events'),
-            ),
-            for (final e in choices)
-              DropdownMenuItem<VexEvent?>(
-                value: e,
-                child:
-                    Text(e.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-          ],
-          onChanged: (e) =>
-              ref.read(leaderboardEventProvider.notifier).state = e,
-        ),
-      ),
-    );
 
     // Which score decides the 100 on the board. Wide boards do this from the
     // column headers instead.
@@ -306,10 +341,8 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
           physics: const AlwaysScrollableScrollPhysics(),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-              sliver: SliverToBoxAdapter(child: scopePicker),
-            ),
+            // The scope picker lives in the fixed controls row above.
+            const SliverToBoxAdapter(child: SizedBox(height: 12)),
             if (!wide)
               SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),

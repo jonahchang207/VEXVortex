@@ -16,6 +16,7 @@ import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import '../widgets/app_title.dart';
+import '../widgets/board_tabs.dart';
 import '../widgets/board_motion.dart';
 import '../widgets/common.dart';
 import '../widgets/dot_mesh_background.dart';
@@ -272,28 +273,8 @@ class _TournamentScreenState extends ConsumerState<TournamentScreen>
     );
   }
 
-  Widget _tabBar(TabController controller) {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    return GlassContainer(
-      padding: const EdgeInsets.all(4),
-      bevel: 12,
-      child: TabBar(
-        controller: controller,
-        dividerHeight: 0,
-        indicator: ShapeDecoration(
-          color: theme.colorScheme.primary.withValues(alpha: 0.16),
-          shape: const RoundedRectangleBorder(borderRadius: VortexShapes.chip),
-        ),
-        indicatorSize: TabBarIndicatorSize.tab,
-        labelColor: theme.colorScheme.primary,
-        unselectedLabelColor: glass.textSecondary,
-        labelStyle:
-            theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-        tabs: [for (final l in _tabLabels) Tab(text: l, height: 36)],
-      ),
-    );
-  }
+  Widget _tabBar(TabController controller) =>
+      BoardTabBar(controller: controller, labels: _tabLabels);
 
   // ───────────────────────────── my board ─────────────────────────────
 
@@ -597,7 +578,7 @@ class _PinnedTabs extends SliverPersistentHeaderDelegate {
 
   const _PinnedTabs({required this.child, required this.background});
 
-  static const _height = 60.0;
+  static const _height = 54.0;
 
   @override
   double get minExtent => _height;
@@ -610,7 +591,7 @@ class _PinnedTabs extends SliverPersistentHeaderDelegate {
       ColoredBox(
         color: background,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
           child: child,
         ),
       );
