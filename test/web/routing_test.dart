@@ -56,6 +56,23 @@ void main() {
       expect(r.copyWith(clearSelection: true).location, '/ranks?tab=trueskill');
     });
 
+    test('the Season board is linkable; unknown tab values mean Skills', () {
+      final s = ShellRouteState.fromUri(Uri.parse('/ranks?tab=season'))!;
+      expect(s.board, RanksBoard.season);
+      expect(s.trueSkill, isFalse);
+      expect(s.location, '/ranks?tab=season');
+      expect(ShellRouteState.fromUri(s.toUri()), s);
+      expect(
+        ShellRouteState.fromUri(Uri.parse('/ranks?tab=nope'))!.board,
+        RanksBoard.skills,
+      );
+      expect(const ShellRouteState(AppTab.ranks).location, '/ranks');
+      expect(
+        const ShellRouteState(AppTab.ranks, trueSkill: true).board,
+        RanksBoard.trueSkill,
+      );
+    });
+
     test('parameters that do not belong to a tab are dropped', () {
       final h = ShellRouteState.fromUri(Uri.parse('/?q=x&team=1&tab=trueskill'))!;
       expect(h.location, '/');

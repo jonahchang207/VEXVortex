@@ -153,7 +153,7 @@ class _AppShellState extends ConsumerState<AppShell>
           layout,
           LeaderboardsScreen(
             key: _ranksKey,
-            urlTrueSkill: _routes[AppTab.ranks]!.trueSkill,
+            urlBoard: _routes[AppTab.ranks]!.board,
           ),
         ),
         // Settings lays its sections out in two columns on a wide window

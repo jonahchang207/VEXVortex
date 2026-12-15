@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show ByteData, FontLoader;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,17 +12,22 @@ import 'package:vex_vortex/models/skill.dart';
 import 'package:vex_vortex/providers/app_providers.dart';
 import 'package:vex_vortex/providers/auth_provider.dart';
 import 'package:vex_vortex/providers/data_providers.dart';
+import 'package:vex_vortex/providers/desktop_providers.dart';
 import 'package:vex_vortex/models/team.dart';
 import 'package:vex_vortex/providers/leaderboard_providers.dart';
 import 'package:vex_vortex/providers/search_provider.dart';
 import 'package:vex_vortex/services/api_key_rotator.dart';
 import 'package:vex_vortex/services/data_sync_service.dart';
+import 'package:vex_vortex/services/season_records.dart';
 import 'package:vex_vortex/services/supabase_service.dart';
+import 'package:vex_vortex/ui/navigation/app_routes.dart';
 import 'package:vex_vortex/ui/screens/leaderboards_screen.dart';
 import 'package:vex_vortex/ui/screens/search_screen.dart';
 import 'package:vex_vortex/ui/screens/settings_screen.dart';
 import 'package:vex_vortex/ui/theme/app_theme.dart';
 import 'package:vex_vortex/ui/widgets/board_tabs.dart';
+import 'package:vex_vortex/ui/widgets/common.dart';
+import 'package:vex_vortex/ui/widgets/dashboard_cards.dart';
 
 /// Pumps [screen] in a window of [size] with the providers a signed-out
 /// visitor on the web would have, and returns once it has settled.
@@ -107,7 +115,7 @@ void main() {
 
     testWidgets('TrueSkill tab: search takes the whole row', (tester) async {
       await _pump(
-          tester, const LeaderboardsScreen(urlTrueSkill: true),
+          tester, const LeaderboardsScreen(urlBoard: RanksBoard.trueSkill),
           const Size(1210, 756),
           extra: overrides);
       expect(tester.takeException(), isNull);
@@ -122,6 +130,139 @@ void main() {
       final search = tester.getRect(find.byType(TextField));
       final scope = tester.getRect(find.byType(DropdownButton<VexEvent?>));
       expect(scope.top, greaterThan(search.bottom));
+    });
+
+    testWidgets('three tabs; Skills runs is the default', (tester) async {
+      await _pump(
+        tester,
+        const LeaderboardsScreen(),
+        const Size(1210, 756),
+        extra: overrides,
+      );
+      final labels = tester
+          .widget<BoardTabBar>(find.byType(BoardTabBar))
+          .labels;
+      expect(labels, ['Skills runs', 'TrueSkill', 'Season']);
+      expect(find.byType(DropdownButton<VexEvent?>), findsOneWidget);
+    });
+  });
+
+  group('Ranks Season tab', () {
+    // Test text is the 1 em-wide Ahem box unless real fonts are loaded; the
+    // cards' headline row only fits a phone with Barlow's real metrics.
+    setUpAll(() async {
+      for (final family in ['Barlow', 'BarlowCondensed']) {
+        final loader = FontLoader(family);
+        final dir = Directory('assets/fonts/barlow');
+        for (final f in dir.listSync().whereType<File>()) {
+          final name = f.uri.pathSegments.last;
+          if (name.endsWith('.ttf') && name.startsWith('$family-')) {
+            loader.addFont(
+              Future.value(ByteData.sublistView(f.readAsBytesSync())),
+            );
+          }
+        }
+        await loader.load();
+      }
+    });
+
+    final base = <Override>[
+      skillsLeaderboardProvider.overrideWith(
+        (ref) async => const SyncResult<List<SkillsStanding>>([]),
+      ),
+      trueSkillLeaderboardProvider.overrideWith(
+        (ref) async => const TrueSkillBoard(),
+      ),
+      leaderboardScopeChoicesProvider.overrideWith((ref) => <VexEvent>[]),
+    ];
+    final withData = <Override>[
+      ...base,
+      scorecardProvider.overrideWith(
+        (ref) async => const Scorecard(1200, 0.68, 0.6, 0.2),
+      ),
+      seasonRecordsProvider.overrideWith(
+        (ref) async => const SeasonRecords(
+          qualScore: ScoreRecord(
+            score: 280,
+            opposingScore: 0,
+            teams: [1, 2],
+            eventId: 1,
+            matchId: 1,
+            onRed: true,
+          ),
+        ),
+      ),
+    ];
+
+    testWidgets('no control row; cards side by side at 1210 px', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const LeaderboardsScreen(urlBoard: RanksBoard.season),
+        const Size(1210, 756),
+        extra: withData,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(DropdownButton<VexEvent?>), findsNothing);
+      final records = tester.getRect(find.byType(SeasonRecordsCard));
+      final model = tester.getRect(find.byType(ScorecardCard));
+      expect(model.left, greaterThan(records.right));
+      expect((model.top - records.top).abs(), lessThan(1));
+      // Content starts right under the tab bar, not under an empty row.
+      final tabs = tester.getRect(find.byType(BoardTabBar));
+      expect(records.top - tabs.bottom, lessThan(80));
+    });
+
+    testWidgets('stacked at 390 px without overflow', (tester) async {
+      await _pump(
+        tester,
+        const LeaderboardsScreen(urlBoard: RanksBoard.season),
+        const Size(390, 844),
+        extra: withData,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(TextField), findsNothing);
+      final records = tester.getRect(find.byType(SeasonRecordsCard));
+      final model = tester.getRect(find.byType(ScorecardCard));
+      expect(model.top, greaterThan(records.bottom - 1));
+      expect(model.left, records.left);
+    });
+
+    testWidgets('switching to it hides the controls, back restores them', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const LeaderboardsScreen(),
+        const Size(1210, 756),
+        extra: withData,
+      );
+      expect(find.byType(TextField), findsOneWidget);
+      await tester.tap(find.text('SEASON'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.text('SKILLS RUNS'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(TextField), findsOneWidget);
+    });
+
+    testWidgets('no data: an empty state', (tester) async {
+      await _pump(
+        tester,
+        const LeaderboardsScreen(urlBoard: RanksBoard.season),
+        const Size(1210, 756),
+        extra: [
+          ...base,
+          scorecardProvider.overrideWith((ref) async => null),
+          seasonRecordsProvider.overrideWith((ref) async => null),
+        ],
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byType(EmptyState), findsOneWidget);
     });
   });
 

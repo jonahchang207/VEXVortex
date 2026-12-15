@@ -4,7 +4,8 @@
 ///
 ///   /                         Home
 ///   /search?q=…               Search (optionally with a detail selection)
-///   /ranks?tab=trueskill      Ranks  (optionally with a detail selection)
+///   /ranks?tab=trueskill|season
+///                             Ranks  (optionally with a detail selection)
 ///   /settings                 Settings
 ///   /team/{id or number}      Team detail (pushed page)
 ///   /event/{id}               Event detail (pushed page)
@@ -29,6 +30,21 @@ enum AppTab {
 }
 
 enum PaneKind { team, event }
+
+/// The boards on Ranks, in tab order. [param] is the `tab=` value; the
+/// default board (Skills runs) has none.
+enum RanksBoard {
+  skills(null),
+  trueSkill('trueskill'),
+  season('season');
+
+  final String? param;
+  const RanksBoard(this.param);
+
+  static RanksBoard fromParam(String? p) =>
+      RanksBoard.values.where((b) => b.param == p).firstOrNull ??
+      RanksBoard.skills;
+}
 
 /// What the right-hand pane of a master–detail split is showing. [id] is a
 /// string so `/search?team=1698V` (a number, not an id) works too.
@@ -61,17 +77,21 @@ class ShellRouteState {
   /// Search text (`q=`); Search only.
   final String query;
 
-  /// Which board is open on Ranks (`tab=skills|trueskill`).
-  final bool trueSkill;
+  /// Which board is open on Ranks (`tab=trueskill|season`; none = skills).
+  final RanksBoard board;
 
   final PaneSelection? selection;
 
   const ShellRouteState(
     this.tab, {
     this.query = '',
-    this.trueSkill = false,
+    bool trueSkill = false,
+    RanksBoard? board,
     this.selection,
-  });
+  }) : board = board ?? (trueSkill ? RanksBoard.trueSkill : RanksBoard.skills);
+
+  /// Whether the TrueSkill board is the open one.
+  bool get trueSkill => board == RanksBoard.trueSkill;
 
   /// Parses a tab URL, or returns null when [uri] is not one of the four tab
   /// paths (e.g. a pushed detail page's location).
@@ -98,7 +118,9 @@ class ShellRouteState {
     return ShellRouteState(
       tab,
       query: tab == AppTab.search ? (q['q'] ?? '').trim() : '',
-      trueSkill: tab == AppTab.ranks && q['tab'] == 'trueskill',
+      board: tab == AppTab.ranks
+          ? RanksBoard.fromParam(q['tab'])
+          : RanksBoard.skills,
       selection: selection,
     );
   }
@@ -106,7 +128,7 @@ class ShellRouteState {
   Uri toUri() {
     final params = <String, String>{
       if (tab == AppTab.search && query.isNotEmpty) 'q': query,
-      if (tab == AppTab.ranks && trueSkill) 'tab': 'trueskill',
+      if (tab == AppTab.ranks && board.param != null) 'tab': board.param!,
       if (selection != null) selection!.kind.name: selection!.id,
     };
     return Uri(path: tab.path, queryParameters: params.isEmpty ? null : params);
@@ -116,14 +138,14 @@ class ShellRouteState {
 
   ShellRouteState copyWith({
     String? query,
-    bool? trueSkill,
+    RanksBoard? board,
     PaneSelection? selection,
     bool clearSelection = false,
   }) =>
       ShellRouteState(
         tab,
         query: query ?? this.query,
-        trueSkill: trueSkill ?? this.trueSkill,
+        board: board ?? this.board,
         selection: clearSelection ? null : (selection ?? this.selection),
       );
 
@@ -139,11 +161,11 @@ class ShellRouteState {
       other is ShellRouteState &&
       other.tab == tab &&
       other.query == query &&
-      other.trueSkill == trueSkill &&
+      other.board == board &&
       other.selection == selection;
 
   @override
-  int get hashCode => Object.hash(tab, query, trueSkill, selection);
+  int get hashCode => Object.hash(tab, query, board, selection);
 }
 
 /// Locations of the pushed (non-tab) pages.

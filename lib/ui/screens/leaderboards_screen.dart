@@ -7,6 +7,7 @@ import '../../config/constants.dart';
 import '../../models/event.dart';
 import '../../models/skill.dart';
 import '../../models/team.dart';
+import '../../providers/desktop_providers.dart';
 import '../../providers/leaderboard_providers.dart';
 import '../../utils/date_helpers.dart';
 import '../../utils/fuzzy.dart';
@@ -17,6 +18,7 @@ import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import '../widgets/board_tabs.dart';
 import '../widgets/common.dart';
+import '../widgets/dashboard_cards.dart';
 import '../widgets/export_csv.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/leaderboard_tile.dart';
@@ -54,11 +56,12 @@ class _Memo<T> {
 }
 
 class LeaderboardsScreen extends ConsumerStatefulWidget {
-  /// Which board the URL asks for (`/ranks?tab=trueskill`). Back/Forward
-  /// and deep links switch the tab; switching the tab updates the URL.
-  final bool urlTrueSkill;
+  /// Which board the URL asks for (`/ranks?tab=trueskill|season`).
+  /// Back/Forward and deep links switch the tab; switching the tab updates
+  /// the URL.
+  final RanksBoard urlBoard;
 
-  const LeaderboardsScreen({super.key, this.urlTrueSkill = false});
+  const LeaderboardsScreen({super.key, this.urlBoard = RanksBoard.skills});
 
   @override
   ConsumerState<LeaderboardsScreen> createState() =>
@@ -68,9 +71,9 @@ class LeaderboardsScreen extends ConsumerStatefulWidget {
 class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(
-    length: 2,
+    length: RanksBoard.values.length,
     vsync: this,
-    initialIndex: widget.urlTrueSkill ? 1 : 0,
+    initialIndex: widget.urlBoard.index,
   );
 
   /// The search box, shared by both boards: the typed query follows you when
@@ -102,8 +105,8 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
   @override
   void didUpdateWidget(LeaderboardsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final want = widget.urlTrueSkill ? 1 : 0;
-    if (widget.urlTrueSkill != oldWidget.urlTrueSkill && want != _tabs.index) {
+    final want = widget.urlBoard.index;
+    if (widget.urlBoard != oldWidget.urlBoard && want != _tabs.index) {
       _tabs.animateTo(want);
     }
   }
@@ -114,7 +117,7 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
     final current = ShellRouteState.fromUri(
             Uri.parse(TabMemory.locationFor(AppTab.ranks))) ??
         const ShellRouteState(AppTab.ranks);
-    final next = current.copyWith(trueSkill: _tabs.index == 1);
+    final next = current.copyWith(board: RanksBoard.values[_tabs.index]);
     if (next != current) GoRouter.of(context).go(next.location);
   }
 
@@ -127,9 +130,16 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
   }
 
   Future<void> _refresh() async {
-    if (_tabs.index == 0) {
+    if (_tabs.index == RanksBoard.skills.index) {
       ref.invalidate(skillsLeaderboardProvider);
       await ref.read(skillsLeaderboardProvider.future);
+    } else if (_tabs.index == RanksBoard.season.index) {
+      ref.invalidate(scorecardProvider);
+      ref.invalidate(seasonRecordsProvider);
+      await Future.wait([
+        ref.read(scorecardProvider.future),
+        ref.read(seasonRecordsProvider.future),
+      ]);
     } else {
       ref.invalidate(trueSkillLeaderboardProvider);
       await ref.read(trueSkillLeaderboardProvider.future);
@@ -168,13 +178,19 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
           // phone, where two tabs share the row.
           BoardTabBar(
             controller: _tabs,
-            labels: const ['Skills runs', 'TrueSkill'],
+            labels: const ['Skills runs', 'TrueSkill', 'Season'],
             spread: !context.layoutSize.hasRail,
           ),
-          // Fixed above the boards: it never scrolls away with them.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: _controls(),
+          // Fixed above the boards: it never scrolls away with them. The
+          // Season tab has nothing to search or scope, so it has no row.
+          ListenableBuilder(
+            listenable: _tabs,
+            builder: (context, _) => _tabs.index == RanksBoard.season.index
+                ? const SizedBox(height: 12)
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: _controls(),
+                  ),
           ),
           Expanded(
             child: TabBarView(
@@ -182,6 +198,7 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
               children: [
                 _skillsTab(),
                 _trueSkillTab(),
+                _seasonTab(),
               ],
             ),
           ),
@@ -198,7 +215,7 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
         builder: (context, constraints) => ListenableBuilder(
           listenable: _tabs,
           builder: (context, _) {
-            final skills = _tabs.index == 0;
+            final skills = _tabs.index == RanksBoard.skills.index;
             final search = SizedBox(
               height: _controlHeight,
               child: _BoardSearchField(
@@ -279,6 +296,67 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
           ),
         ),
       ),
+    );
+  }
+
+  /// Season records and the model's record, the two cards Home used to carry.
+  /// Each hides itself without data; when neither shows, say so.
+  Widget _seasonTab() {
+    final glass = GlassPalette.of(context);
+    final scored = ref.watch(scorecardProvider);
+    final records = ref.watch(seasonRecordsProvider);
+    // The records card also leads with the season's top skills run, which is
+    // only season-wide while no event scope is picked.
+    final skills = ref.watch(leaderboardEventProvider) == null
+        ? ref.watch(skillsLeaderboardProvider)
+        : null;
+    final loading =
+        scored.isLoading || records.isLoading || (skills?.isLoading ?? false);
+    final hasData =
+        scored.valueOrNull != null ||
+        !(records.valueOrNull?.isEmpty ?? true) ||
+        (skills?.valueOrNull?.data.isNotEmpty ?? false);
+    if (!hasData && !loading) {
+      return const EmptyState(
+        icon: Icons.insights_rounded,
+        message:
+            'No season records or model results yet. They appear once '
+            'matches have been played and priced.',
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final sideBySide = constraints.maxWidth >= 900;
+        return ListView(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, scrollEndPadding(context)),
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                'This season at a glance: standout matches and how the '
+                'prediction model is doing.',
+                style: Theme.of(
+                  context,
+                ).textTheme.labelLarge?.copyWith(color: glass.textSecondary),
+              ),
+            ),
+            if (sideBySide)
+              const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: SeasonRecordsCard()),
+                  SizedBox(width: 16),
+                  Expanded(child: ScorecardCard()),
+                ],
+              )
+            else ...const [
+              SeasonRecordsCard(),
+              SizedBox(height: 16),
+              ScorecardCard(),
+            ],
+          ],
+        );
+      },
     );
   }
 
