@@ -1,33 +1,42 @@
 import 'package:flutter/material.dart';
 
-/// VEX Vortex palette — "departure board": the competition read like a
-/// concourse split-flap board. Dark is the board itself (flap black, steel
-/// frame, letter white); light is the same board in daylight (pale steel,
-/// black ink). Amber is the lamp: it means on field / live / selected and
-/// nothing else. Red and blue are the VEX alliances. No purple.
+/// VEX Vortex palette — "V5": the colours of a VEX V5 robot on its field,
+/// still laid out as a split-flap board. Graphite and aluminium neutrals
+/// are the structure (V5 black, graphite panels, aluminium ink); VEX red —
+/// Pantone 1795 C, the brand's red — marks what is selected, active or the
+/// primary action; signal green marks what is live: a match on the field,
+/// an event in session. Red and blue are also the alliances, but only as
+/// alliance rules, bars and tints on match data: brand red never marks a
+/// match. No purple.
 ///
 /// Every value here is contrast-checked. The numbers come from
 /// `test/contrast_test.dart`, which recomputes them on every run — if you
 /// change a colour and the test fails, the colour is wrong, not the test.
 abstract final class VortexColors {
-  // --- Light appearance: the board in daylight. ---
-  static const backgroundLight = Color(0xFFE4E6E9); // pale steel
-  static const cardLight = Color(0xFFF7F7F5); // enamel panel
-  // Amber can't be text on a light panel; this is the lamp's burnt edge.
-  static const brandPrimaryLight = Color(0xFF8A5600);
-  static const inkPrimaryLight = Color(0xFF15171A); // flap black
-  static const inkSecondaryLight = Color(0xFF4B515B); // steel mid
-  static const hairlineLight = Color(0xFFC6CAD0); // panel rule
+  // --- Light appearance: the field in daylight. ---
+  static const backgroundLight = Color(0xFFE8EAED); // field-tile grey
+  static const cardLight = Color(0xFFFAFAFA); // white panel
+  // VEX red deepened to text grade on a white panel.
+  static const brandPrimaryLight = Color(0xFFB0141F);
+  static const inkPrimaryLight = Color(0xFF111317); // V5 black
+  static const inkSecondaryLight = Color(0xFF4A515B); // steel mid
+  static const hairlineLight = Color(0xFFC9CDD3); // panel rule
   static const cardShadowLight = Color(0x14000000);
 
-  // --- Dark appearance: the board. ---
-  static const backgroundDark = Color(0xFF0E0F11); // flap black
-  static const cardDark = Color(0xFF1B1D21); // steel frame
-  static const brandPrimaryDark = Color(0xFFF0A92B); // amber lamp
-  static const inkPrimaryDark = Color(0xFFF4F2EC); // letter white
-  static const inkSecondaryDark = Color(0xFFA3A8B2); // steel light
-  static const hairlineDark = Color(0xFF2F3238); // frame rule
+  // --- Dark appearance: the robot. ---
+  static const backgroundDark = Color(0xFF0C0D0F); // V5 black
+  static const cardDark = Color(0xFF18191C); // graphite
+  // VEX red lifted to text grade on graphite (5.1:1 on a panel, 4.6:1 on a
+  // raised one).
+  static const brandPrimaryDark = Color(0xFFEF555C);
+  static const inkPrimaryDark = Color(0xFFF5F6F7); // white
+  static const inkSecondaryDark = Color(0xFFA8AEB7); // aluminium
+  static const hairlineDark = Color(0xFF2E3238); // frame rule
   static const cardShadowDark = Color(0x66000000);
+
+  /// VEX red itself (Pantone 1795 C), fill grade: filled buttons, with
+  /// white ink (5.2:1), the way the VEX logo sits white on red.
+  static const vexRed = Color(0xFFD22630);
 
   // Overlay lift (DESIGN.md): the one true elevation, for things that float
   // over content — the search results panel, the board over the Home map.
@@ -36,9 +45,9 @@ abstract final class VortexColors {
 
   // --- Shared hues (theme-independent). ---
   static const brandSecondary = Color(0xFF3E9B5F); // signal green: on time
-  static const alertRed = Color(0xFFC9443B); // cancel red — alliance red
+  static const alertRed = Color(0xFFC9443B); // field red — alliance red
   static const infoBlue = Color(0xFF3E78D6); // alliance blue
-  static const warmOrange = Color(0xFFD48A1B); // amber, fill grade
+  static const warmOrange = Color(0xFFD48A1B); // caution amber: stale data
 
   // Plain neutrals.
   static const white = Color(0xFFFFFFFF);
@@ -47,7 +56,7 @@ abstract final class VortexColors {
   /// The flap: every split-flap cell is this black with letter-white ink,
   /// in both appearances (a board in daylight still has black flaps).
   static const flap = Color(0xFF0B0B0D);
-  static const flapInk = Color(0xFFF4F2EC);
+  static const flapInk = Color(0xFFF5F6F7);
   static const flapSplit = Color(0xFF2A2D33); // the hinge: a lit hairline
 
   // Legacy member names kept so every call site keeps compiling.
@@ -57,8 +66,12 @@ abstract final class VortexColors {
   static const emerald = brandSecondary;
   static const rose = alertRed;
 
-  /// The lamp: live / on field / in session.
-  static const live = Color(0xFFF0A92B);
+  /// The lamp: live / on field / in session. Signal green.
+  static const live = Color(0xFF34C26B);
+
+  /// Selected / active, where no theme is at hand (the map's painter): the
+  /// dark theme's brand red.
+  static const selected = brandPrimaryDark;
 
   // Status.
   static const stale = warmOrange;
@@ -68,8 +81,8 @@ abstract final class VortexColors {
   static const allianceRed = alertRed;
   static const allianceBlue = infoBlue;
 
-  /// Event levels are plain steel plates: amber means on field / live /
-  /// selected and nothing else, so no level is hue-coded.
+  /// Event levels are plain steel plates: red means selected and green means
+  /// live, so no level is hue-coded.
   static Color? levelColor(String? level) => null;
 
   /// A semantic colour darkened (light) or lightened (dark) enough to serve
@@ -104,10 +117,10 @@ class GlassPalette {
 
   static const dark = GlassPalette(
     fill: VortexColors.cardDark,
-    fillStrong: Color(0xFF23262B),
+    fillStrong: Color(0xFF212328),
     border: VortexColors.hairlineDark,
     shadow: VortexColors.cardShadowDark,
-    dotMesh: Color(0xFF5B5E63), // steel mid — the water under the board
+    dotMesh: Color(0xFF5A5E64), // steel mid — the water under the board
     textPrimary: VortexColors.inkPrimaryDark,
     textSecondary: VortexColors.inkSecondaryDark,
   );

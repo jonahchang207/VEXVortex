@@ -23,8 +23,9 @@ abstract final class AppTheme {
       primary: isDark
           ? VortexColors.brandPrimaryDark
           : VortexColors.brandPrimaryLight,
-      // The amber lamp is bright: anything filled with it takes flap-black
-      // ink. The light theme's burnt amber takes white.
+      // The dark theme's red is lifted for text, so anything filled with it
+      // takes V5-black ink; the light theme's deep red takes white. Filled
+      // buttons use VEX red itself with white (filledButtonTheme).
       onPrimary: isDark ? VortexColors.inkPrimaryLight : VortexColors.white,
       secondary: VortexColors.brandSecondary,
       // White on signal green is ~3.5:1; flap-black ink clears it.
@@ -137,10 +138,12 @@ abstract final class AppTheme {
         ),
         trackOutlineColor: WidgetStatePropertyAll(glass.border),
       ),
-      // Board buttons: square-shouldered plates. Filled = the amber lamp;
-      // outlined = a steel plate.
+      // Board buttons: square-shouldered plates. Filled = VEX red with white
+      // ink, like the VEX logo; outlined = a steel plate.
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
+          backgroundColor: VortexColors.vexRed,
+          foregroundColor: VortexColors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
           padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
           textStyle: baseText.labelLarge?.copyWith(letterSpacing: 1.4),
@@ -179,7 +182,7 @@ abstract final class AppTheme {
         hintStyle: baseText.bodyMedium?.copyWith(color: glass.textSecondary),
       ),
       // Phone: the board's own tab bar. Flap black, no pill; the selected
-      // tab lights amber (icon and label).
+      // tab lights VEX red (icon and label).
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: isDark ? VortexColors.flap : glass.fill,
         surfaceTintColor: Colors.transparent,

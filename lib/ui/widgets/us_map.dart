@@ -23,11 +23,6 @@ const _easeOut = Cubic(0.23, 1, 0.32, 1);
 // the UI-strength curve so a short flight doesn't hang at the start.
 const _cameraCurve = Cubic(0.65, 0, 0.35, 1);
 
-// Events being played right now, anywhere, are green points on the map —
-// the owner's call, an exception to the board's amber-for-live rule (your
-// own event, when it's on, keeps its amber tag).
-const _liveGreen = VortexColors.brandSecondary;
-
 // ── The land ────────────────────────────────────────────────────────────────
 
 /// One state (or DC / Puerto Rico) as drawn on the map.
@@ -1221,7 +1216,7 @@ class _UsMapPainter extends CustomPainter {
         picked.path,
         Paint()
           ..color = Color.alphaBlend(
-            VortexColors.live.withValues(alpha: 0.08),
+            VortexColors.selected.withValues(alpha: 0.08),
             glass.fill,
           ),
       );
@@ -1266,7 +1261,7 @@ class _UsMapPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeJoin = StrokeJoin.round
           ..strokeWidth = 1.5 * px
-          ..color = VortexColors.live,
+          ..color = VortexColors.selected,
       );
     }
     canvas.restore();
@@ -1400,9 +1395,9 @@ class _PinMarkerState extends State<_PinMarker> with TickerProviderStateMixin {
     final kind = _lead.kind;
     final selected = widget.selected;
     final frame = selected
-        ? VortexColors.live
+        ? VortexColors.selected
         : _hovered
-        ? Color.lerp(glass.border, VortexColors.live, 0.65)!
+        ? Color.lerp(glass.border, VortexColors.selected, 0.65)!
         : glass.border;
     const tip = _PinMarker.tip;
     final count = widget.cluster.count;
@@ -1450,7 +1445,7 @@ class _PinMarkerState extends State<_PinMarker> with TickerProviderStateMixin {
             width: 1,
             height: stem,
             child: ColoredBox(
-              color: selected ? VortexColors.live : glass.textSecondary,
+              color: selected ? VortexColors.selected : glass.textSecondary,
             ),
           ),
           Positioned(
@@ -1461,7 +1456,9 @@ class _PinMarkerState extends State<_PinMarker> with TickerProviderStateMixin {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: kind == PinKind.live || selected
+                color: selected
+                    ? VortexColors.selected
+                    : kind == PinKind.live
                     ? VortexColors.live
                     : glass.textPrimary,
                 border: Border.all(color: VortexColors.flap),
@@ -1497,7 +1494,7 @@ class _PinMarkerState extends State<_PinMarker> with TickerProviderStateMixin {
                 ),
               ),
               alignment: Alignment.center,
-              child: const Lamp(size: 8, color: _liveGreen),
+              child: const Lamp(size: 8),
             ),
           ),
         ],
@@ -1574,9 +1571,7 @@ class _PinMarkerState extends State<_PinMarker> with TickerProviderStateMixin {
                 painter: _PulsePainter(
                   progress: _pulse!,
                   center: tip,
-                  color: kind == PinKind.liveElsewhere
-                      ? _liveGreen
-                      : VortexColors.live,
+                  color: VortexColors.live,
                 ),
               ),
             ),

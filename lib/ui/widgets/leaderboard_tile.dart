@@ -25,7 +25,8 @@ class RankBadge extends StatelessWidget {
           rank > 0 ? '$rank' : '–',
           size: 20,
           minCells: 2,
-          ink: highlighted ? VortexColors.live : null,
+          // Your team: selected, so brand red.
+          ink: highlighted ? Theme.of(context).colorScheme.primary : null,
         ),
       ),
     );
