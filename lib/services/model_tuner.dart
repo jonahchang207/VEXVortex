@@ -80,6 +80,10 @@ abstract final class ModelTuner {
   static MatchNet loadNet(SharedPreferences prefs) =>
       MatchNet.deserialize(prefs.getString(_kNet)) ?? MatchNet.active();
 
+  /// Whether this device has a net of its own (trained or adopted here).
+  static bool hasLocalNet(SharedPreferences prefs) =>
+      MatchNet.deserialize(prefs.getString(_kNet)) != null;
+
   /// Best held-out log-loss this device has verified, or null if it has never
   /// trained. Any replacement net has to beat this on local data.
   static double? netLoss(SharedPreferences prefs) =>

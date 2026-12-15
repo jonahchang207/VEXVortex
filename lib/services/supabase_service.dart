@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/constants.dart';
 import '../models/event.dart';
 import '../models/favorite.dart';
+import '../models/scout_note.dart';
 import '../models/match.dart';
 import '../models/season.dart';
 import '../models/skill.dart';
@@ -302,6 +303,107 @@ class SupabaseService {
       return true;
     } catch (e) {
       log.w('removeFavorite failed: $e');
+      return false;
+    }
+  }
+
+  // ---- Scouting groups and notes (signed-in members only; RLS checks
+  // ---- membership, see deploy/migrations/0002_scouting.sql) -----------------
+
+  String? get userId => _userId;
+
+  /// The groups the signed-in user belongs to.
+  Future<List<ScoutGroup>> getScoutGroups() async {
+    if (!enabled || _userId == null) return const [];
+    try {
+      final rows = await _client
+          .from('scout_groups')
+          .select('id,name,join_code')
+          .order('created_at');
+      return rows
+          .whereType<Map<String, dynamic>>()
+          .map(ScoutGroup.fromRow)
+          .toList(growable: false);
+    } catch (e) {
+      log.w('getScoutGroups failed: $e');
+      return const [];
+    }
+  }
+
+  /// Creates a group (the caller is its first member). Throws with the
+  /// server's message when it fails, for the caller to show.
+  Future<ScoutGroup> createScoutGroup(String name) async {
+    final rows = await _client.rpc('create_scout_group', params: {'p_name': name});
+    return ScoutGroup.fromRow((rows as List).first as Map<String, dynamic>);
+  }
+
+  /// Joins the group with [code]. Throws "no group with that code" etc.
+  Future<ScoutGroup> joinScoutGroup(String code) async {
+    final rows = await _client.rpc('join_scout_group', params: {'p_code': code});
+    return ScoutGroup.fromRow((rows as List).first as Map<String, dynamic>);
+  }
+
+  Future<bool> leaveScoutGroup(String groupId) async {
+    final uid = _userId;
+    if (!enabled || uid == null) return false;
+    try {
+      await _client
+          .from('scout_group_members')
+          .delete()
+          .eq('group_id', groupId)
+          .eq('user_id', uid);
+      return true;
+    } catch (e) {
+      log.w('leaveScoutGroup failed: $e');
+      return false;
+    }
+  }
+
+  /// Every note in a group, newest first (a team's scouts write hundreds,
+  /// not thousands, in a season; one read serves every board).
+  Future<List<ScoutNote>> getScoutNotes(String groupId) async {
+    if (!enabled || _userId == null) return const [];
+    try {
+      final rows = await _selectAll(() => _client
+          .from('scout_notes')
+          .select()
+          .eq('group_id', groupId)
+          .order('updated_at', ascending: false));
+      return rows.map(ScoutNote.fromRow).toList(growable: false);
+    } catch (e) {
+      log.w('getScoutNotes failed: $e');
+      return const [];
+    }
+  }
+
+  /// Inserts a new note (a local or unsaved id) or updates the author's own
+  /// note; returns the stored row, or null on failure.
+  Future<ScoutNote?> saveScoutNote(String groupId, ScoutNote note) async {
+    if (!enabled || _userId == null) return null;
+    try {
+      final row = note.toRow(groupId);
+      final saved = note.id.isEmpty || note.isLocal
+          ? await _client.from('scout_notes').insert(row).select().single()
+          : await _client
+              .from('scout_notes')
+              .update(row)
+              .eq('id', note.id)
+              .select()
+              .single();
+      return ScoutNote.fromRow(saved);
+    } catch (e) {
+      log.w('saveScoutNote failed: $e');
+      return null;
+    }
+  }
+
+  Future<bool> deleteScoutNote(String id) async {
+    if (!enabled || _userId == null) return false;
+    try {
+      await _client.from('scout_notes').delete().eq('id', id);
+      return true;
+    } catch (e) {
+      log.w('deleteScoutNote failed: $e');
       return false;
     }
   }
@@ -776,8 +878,12 @@ class SupabaseService {
   }
 
   /// The out-of-sample scorecard (`prediction_accuracy`) for a season,
-  /// summed over prediction sources: (matches, accuracy, log-loss, brier).
-  Future<(int, double, double, double)?> getScorecard(int seasonId) async {
+  /// summed over prediction sources: (matches, accuracy, log-loss, brier),
+  /// plus the live source alone — predictions frozen before the match was
+  /// played, as opposed to replays — as (matches, accuracy), or null when
+  /// none have been scored yet.
+  Future<((int, double, double, double), (int, double)?)?> getScorecard(
+      int seasonId) async {
     if (!enabled) return null;
     try {
       final rows = await _client
@@ -786,15 +892,18 @@ class SupabaseService {
           .eq('season_id', seasonId);
       var n = 0;
       var acc = 0.0, ll = 0.0, brier = 0.0;
+      (int, double)? live;
       for (final r in rows.whereType<Map<String, dynamic>>()) {
         final m = (r['matches'] as num?)?.toInt() ?? 0;
+        final a = (r['accuracy'] as num?)?.toDouble() ?? 0;
         n += m;
-        acc += m * ((r['accuracy'] as num?)?.toDouble() ?? 0);
+        acc += m * a;
         ll += m * ((r['log_loss'] as num?)?.toDouble() ?? 0);
         brier += m * ((r['brier'] as num?)?.toDouble() ?? 0);
+        if (r['pre_source'] == 'live' && m > 0) live = (m, a);
       }
       if (n == 0) return null;
-      return (n, acc / n, ll / n, brier / n);
+      return ((n, acc / n, ll / n, brier / n), live);
     } catch (e) {
       log.w('getScorecard failed: $e');
       return null;
@@ -1004,6 +1113,27 @@ class SupabaseService {
     } catch (e) {
       log.w('getSharedNets failed: $e');
       return const [];
+    }
+  }
+
+  /// The newest net the server trained on this season's finished events and
+  /// kept (it beat the previous net and plain TrueSkill on held-out matches;
+  /// `model_release`, written only by the server). Null if there is none yet
+  /// or the table isn't there.
+  Future<String?> getModelRelease(int seasonId) async {
+    if (!enabled) return null;
+    try {
+      final rows = await _client
+          .from('model_release')
+          .select('weights')
+          .eq('season_id', seasonId)
+          .eq('accepted', true)
+          .order('trained_at', ascending: false)
+          .limit(1);
+      return rows.isEmpty ? null : rows.first['weights'] as String?;
+    } catch (e) {
+      log.w('getModelRelease failed: $e');
+      return null;
     }
   }
 

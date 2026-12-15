@@ -332,11 +332,22 @@ class ScorecardCard extends ConsumerWidget {
               stat('BRIER', card.brier.toStringAsFixed(3)),
             ],
           ),
+          if (card.live case (final n, final a)) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                stat('CALLED LIVE', '${(a * 100).toStringAsFixed(1)}%'),
+                stat('LIVE MATCHES', '$n'),
+                const Spacer(),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
           Text(
-            'This season\'s qualification matches, each scored on the odds '
-            'the model gave BEFORE it was played. Lower log-loss and Brier '
-            'are better; a coin flip scores 0.693 and 0.25.',
+            'This season\'s qualification matches, each scored on odds '
+            'priced from only the matches before it: live, before it was '
+            'played, or replayed afterwards from what was known then. Lower '
+            'log-loss and Brier are better; a coin flip scores 0.693 and 0.25.',
             style:
                 theme.textTheme.bodySmall?.copyWith(color: glass.textSecondary),
           ),

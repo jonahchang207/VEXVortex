@@ -48,14 +48,21 @@ class Scorecard {
   final double logLoss;
   final double brier;
 
-  const Scorecard(this.matches, this.accuracy, this.logLoss, this.brier);
+  /// Matches priced live — before they were played — and how many of those
+  /// the model called; null until the first one is scored.
+  final (int, double)? live;
+
+  const Scorecard(this.matches, this.accuracy, this.logLoss, this.brier,
+      {this.live});
 }
 
 final scorecardProvider = FutureProvider<Scorecard?>((ref) async {
   final season = await ref.watch(activeSeasonProvider.future);
   if (season == null) return null;
   final r = await ref.watch(supabaseServiceProvider).getScorecard(season.id);
-  return r == null ? null : Scorecard(r.$1, r.$2, r.$3, r.$4);
+  if (r == null) return null;
+  final (all, live) = r;
+  return Scorecard(all.$1, all.$2, all.$3, all.$4, live: live);
 });
 
 /// The season's standout matches, from the server's priced matches. Any part

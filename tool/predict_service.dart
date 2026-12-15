@@ -29,6 +29,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:vex_vortex/models/event.dart';
 import 'package:vex_vortex/models/match.dart';
@@ -83,15 +85,24 @@ String get _labDir {
   return '${e['HOME'] ?? '.'}/vexvortex-lab';
 }
 
-/// Identifies the weights that produced a prediction (stable FNV-1a; Dart's
-/// String.hashCode is not stable across runs).
-final String _modelVersion = () {
+/// Identifies a set of weights (stable FNV-1a; Dart's String.hashCode is not
+/// stable across runs). Every stored prediction carries the version that
+/// made it, so live accuracy can be read per model.
+String _versionOf(String? weights) {
+  if (weights == null) return 'baseline';
   var h = 0x811c9dc5;
-  for (final c in MatchNet.trainedWeights.codeUnits) {
+  for (final c in weights.codeUnits) {
     h = ((h ^ c) * 0x01000193) & 0xffffffff;
   }
-  return MatchNet.isTrained ? 'nn-${h.toRadixString(16)}' : 'baseline';
-}();
+  return 'nn-${h.toRadixString(16)}';
+}
+
+/// The net every prediction uses: the shipped weights until this season's
+/// own results train a better one ([_maybeRetrain]), which then also loads
+/// on restart ([_loadRelease]).
+MatchNet _net = MatchNet.active();
+String _modelVersion =
+    _versionOf(MatchNet.isTrained ? MatchNet.trainedWeights : null);
 
 void log(String m) {
   final t = DateTime.now().toIso8601String().substring(11, 19);
@@ -449,8 +460,25 @@ final _seasonNowN = <int, int>{};
 // Past events: their strictly pre-event values (ratings from events that had
 // ended before they started), so replays score honestly.
 final _exactPriors = <int, (Map<int, TrueSkillRating>, Map<int, int>)>{};
-var _publishedPastPriors = -1;
-var _publishedSeasonForm = -1;
+var _publishedPastPriors = '';
+var _publishedSeasonForm = '';
+
+/// An event counts as finished for season form once its results are all in:
+/// every listed match played and nothing new for three hours — instead of
+/// waiting the 30 hours past its end date that [Ev.isPast] does, which kept a
+/// Saturday tournament out of everyone's form until Monday. A multi-day event
+/// that pauses overnight may count early and drop out again when day two
+/// arrives; season form is rebuilt from scratch each time, so nothing is
+/// counted twice.
+bool _settled(int id, DateTime now) {
+  final st = _state[id], ev = _events[id];
+  return st != null &&
+      ev != null &&
+      st.allPlayed &&
+      st.playedCount > 0 &&
+      now.difference(st.lastChange) >= const Duration(hours: 3) &&
+      (ev.start == null || now.isAfter(ev.start!));
+}
 
 /// Rebuild season form from the mirror in one pass over the season's
 /// qualification matches. Also refreshes the season TrueSkill leaderboard
@@ -473,9 +501,10 @@ Future<void> _refreshSeason() async {
   DateTime startOf(int id) => _events[id]?.start ?? DateTime.utc(1970);
 
   final ended = byEvent.keys
-      .where((id) => _events[id]?.isPast(now) ?? false)
+      .where((id) => (_events[id]?.isPast(now) ?? false) || _settled(id, now))
       .toList()
     ..sort((a, b) => endOf(a).compareTo(endOf(b)));
+  final endedKey = ([...ended]..sort()).join(',');
   final targets = [...ended]..sort((a, b) => startOf(a).compareTo(startOf(b)));
 
   final r = <int, TrueSkillRating>{}, n = <int, int>{};
@@ -504,7 +533,7 @@ Future<void> _refreshSeason() async {
   // Past events' pre-event values only change when another event finishes, so
   // skip the write when nothing new was absorbed.
   final nowIso = now.toIso8601String();
-  if (ended.length != _publishedPastPriors) {
+  if (endedKey != _publishedPastPriors) {
     final out = <Map<String, dynamic>>[
       for (final e in exact.entries)
         for (final id in e.value.$1.keys)
@@ -518,12 +547,12 @@ Future<void> _refreshSeason() async {
           },
     ];
     final err = await _upsert('event_priors', out, ['event_id', 'team_id']);
-    if (err == null) _publishedPastPriors = ended.length;
+    if (err == null) _publishedPastPriors = endedKey;
   }
 
   // Every team's season form as of now (finished events only) -- what the
   // apps use to forecast an event before its schedule is published.
-  if (ended.length != _publishedSeasonForm) {
+  if (endedKey != _publishedSeasonForm) {
     final form = <Map<String, dynamic>>[
       for (final e in _seasonNowR.entries)
         {
@@ -536,7 +565,7 @@ Future<void> _refreshSeason() async {
         },
     ];
     final err = await _upsert('season_form', form, ['season_id', 'team_id']);
-    if (err == null) _publishedSeasonForm = ended.length;
+    if (err == null) _publishedSeasonForm = endedKey;
   }
 
   // Season leaderboard: every decided qualification match of the season (live
@@ -576,6 +605,186 @@ Future<void> _refreshSeason() async {
       'finished events, ${_seasonNowR.length} rated teams; board '
       '${board.length} teams${boardErr == null ? '' : ' (board write FAILED: $boardErr)'}; '
       '${sw.elapsed.inMilliseconds} ms');
+  unawaited(_maybeRetrain(ended, byEvent));
+}
+
+// ───────────────────────────── retraining ───────────────────────────────────
+//
+// The net learns this season's game as events finish. Every
+// [_retrainEveryEvents] newly finished events, a candidate is trained on
+// the season's finished events (in an isolate, so polls keep running) and
+// scored on the newest 20 % of them, which it never saw. It replaces the
+// current net only if it beats BOTH that net and plain TrueSkill there --
+// the same gate the app's on-device tuner uses -- by a small margin, so noise
+// doesn't churn the model. Every attempt, kept or not, is recorded in
+// `model_release` (deploy/migrations/0001_model_release.sql); the apps load
+// the newest kept one.
+
+const _retrainEveryEvents = 8;
+const _retrainMinEvents = 20;
+const _retrainSampleEvents = 60;
+const _retrainMargin = 0.001; // log-loss
+var _trainedAtFinished = -1; // finished events at the last attempt
+var _training = false;
+var _releaseTable = true; // false when the migration isn't applied yet
+var _releaseLoaded = false;
+
+/// On start: the newest kept net for this season, and where training left
+/// off, so a restart neither forgets a learned net nor retrains at once.
+Future<void> _loadRelease() async {
+  _releaseLoaded = true;
+  final (out, err) = await _run(
+      "select coalesce((select row_to_json(t)::text from (select version, weights "
+      'from public.model_release where season_id = $_seasonId and accepted '
+      "order by trained_at desc limit 1) t), '{}') || '|' || "
+      'coalesce((select max(finished_events) from public.model_release '
+      "where season_id = $_seasonId), -1);\n");
+  if (err != null) {
+    _releaseTable = false;
+    log('model_release unavailable (apply deploy/migrations) -- not retraining: '
+        '${err.split('\n').first}');
+    return;
+  }
+  final cut = out.trim().lastIndexOf('|');
+  if (cut < 0) return;
+  _trainedAtFinished = int.tryParse(out.trim().substring(cut + 1)) ?? -1;
+  final row = jsonDecode(out.trim().substring(0, cut)) as Map<String, dynamic>;
+  final net = MatchNet.deserialize(row['weights'] as String?);
+  if (net != null) {
+    _net = net;
+    _modelVersion = row['version'] as String? ?? _versionOf(net.serialize());
+    log('model: loaded $_modelVersion (trained on this season)');
+  }
+}
+
+Future<void> _maybeRetrain(
+    List<int> ended, Map<int, List<VexMatch>> byEvent) async {
+  if (!_releaseTable || _training || ended.length < _retrainMinEvents) return;
+  if (_trainedAtFinished >= 0 &&
+      ended.length < _trainedAtFinished + _retrainEveryEvents) {
+    return;
+  }
+  _training = true;
+  final sw = Stopwatch()..start();
+  try {
+    final corpus = CorpusReplay.sampleEvents(
+      CorpusReplay.clean([for (final id in ended) ...byEvent[id]!]),
+      maxEvents: _retrainSampleEvents,
+    );
+    final eventIds = {for (final m in corpus) m.event.id};
+    // Skills feed the prior feature exactly as they do when predicting.
+    final skillRows = await _query(
+        'select row_to_json(t)::text from (select id, team_id, event_id, type, '
+        'rank, score, attempts from public.team_skills where event_id = any '
+        '(array[${eventIds.join(',')}]::integer[])) t;');
+    final skills = <int, List<SkillRun>>{};
+    for (final r in skillRows) {
+      final run = SkillRun.fromJson({
+        'id': r['id'],
+        'event': {'id': r['event_id'] ?? 0, 'name': ''},
+        'team': {'id': r['team_id'] ?? 0, 'name': ''},
+        'type': r['type'],
+        'rank': r['rank'] ?? 0,
+        'score': r['score'] ?? 0,
+        'attempts': r['attempts'] ?? 0,
+      });
+      skills.putIfAbsent(run.event.id, () => []).add(run);
+    }
+    final incumbent = _net.serialize();
+    final r = await Isolate.run(() => _trainOnce(corpus, skills, incumbent));
+    _trainedAtFinished = ended.length;
+    if (r == null) {
+      log('retrain: not enough matches to validate on');
+      return;
+    }
+    final accepted = r.candidateLoss < r.incumbentLoss - _retrainMargin &&
+        r.candidateLoss < r.baselineLoss;
+    final version = _versionOf(r.weights);
+    final err = await _upsert('model_release', [
+      {
+        'version': version,
+        'season_id': _seasonId,
+        'weights': r.weights,
+        'accepted': accepted,
+        'finished_events': ended.length,
+        'corpus_matches': corpus.length,
+        'train_rows': r.trainRows,
+        'held_out_rows': r.heldOutRows,
+        'candidate_loss': r.candidateLoss,
+        'incumbent_loss': r.incumbentLoss,
+        'baseline_loss': r.baselineLoss,
+        'candidate_accuracy': r.candidateAccuracy,
+        'incumbent_accuracy': r.incumbentAccuracy,
+        'incumbent_version': _modelVersion,
+        'trained_at': DateTime.now().toUtc().toIso8601String(),
+      },
+    ], ['version']);
+    String f(double v) => v.toStringAsFixed(4);
+    log('retrain on ${ended.length} finished events (${corpus.length} quals, '
+        '${r.heldOutRows} held out): candidate ${f(r.candidateLoss)} vs current '
+        '${f(r.incumbentLoss)} vs TrueSkill ${f(r.baselineLoss)} -> '
+        '${accepted ? 'ADOPTED $version' : 'kept $_modelVersion'}'
+        '${err == null ? '' : ' (record FAILED: $err)'}; ${sw.elapsed.inSeconds} s');
+    if (accepted && err == null) {
+      _net = MatchNet.deserialize(r.weights) ?? _net;
+      _modelVersion = version;
+    }
+  } catch (e) {
+    log('retrain FAILED ${'$e'.split('\n').first}');
+  } finally {
+    _training = false;
+  }
+}
+
+typedef _Trained = ({
+  String weights,
+  int trainRows,
+  int heldOutRows,
+  double candidateLoss,
+  double incumbentLoss,
+  double baselineLoss,
+  double candidateAccuracy,
+  double incumbentAccuracy,
+});
+
+/// Runs in an isolate: samples the corpus the way the app predicts (season
+/// form carried in, the engine rebuilt as the event goes), trains a
+/// candidate on the older 80 % and scores it, the current net and plain
+/// TrueSkill on the newest 20 %.
+_Trained? _trainOnce(
+  List<VexMatch> corpus,
+  Map<int, List<SkillRun>> skills,
+  String incumbentWeights,
+) {
+  final all = CorpusReplay.samples(corpus, skillsByEvent: skills);
+  final (train, heldOut) = CorpusReplay.split(all);
+  if (train.length < 200 || heldOut.length < 50) return null;
+  final candidate = const NetTrainer().train(
+    train,
+    validation: heldOut,
+    rng: math.Random(corpus.length),
+  );
+  final incumbent = MatchNet.deserialize(incumbentWeights) ?? MatchNet.baseline();
+  double accuracy(MatchNet net) {
+    var right = 0;
+    for (final s in heldOut) {
+      if ((net.predict(s.features, s.anchorLogit) > 0.5) == (s.label > 0.5)) {
+        right++;
+      }
+    }
+    return right / heldOut.length;
+  }
+
+  return (
+    weights: candidate.serialize(),
+    trainRows: train.length,
+    heldOutRows: heldOut.length,
+    candidateLoss: NetTrainer.logLoss(candidate, heldOut),
+    incumbentLoss: NetTrainer.logLoss(incumbent, heldOut),
+    baselineLoss: NetTrainer.logLoss(MatchNet.baseline(), heldOut),
+    candidateAccuracy: accuracy(candidate),
+    incumbentAccuracy: accuracy(incumbent),
+  );
 }
 
 // ───────────────────────────── prediction ───────────────────────────────────
@@ -646,23 +855,46 @@ Future<void> _setStatus(Ev ev, String state,
 /// match TWICE), double-counting results in any replay and duplicating cards
 /// in mirror-first reads. After a fully successful fetch, drop this event +
 /// division's rows the API no longer lists. Never runs on an empty list.
+///
+/// A match re-issued under a new id is still the same match, so before its
+/// old row goes, the old row's frozen live probability moves to the new one
+/// (same slot and the same alliances). Without that, every match whose id
+/// changed when results were uploaded lost the prediction made before it was
+/// played, and live accuracy could never be scored.
 Future<void> _reconcile(Ev ev, int division, List<int> ids) async {
   if (ids.isEmpty) return;
   final list = ids.join(',');
+  const sorted = 'array(select x from unnest(%s) x order by x)';
+  String same(String col) =>
+      '${sorted.replaceFirst('%s', 'o.$col')} = ${sorted.replaceFirst('%s', 'n.$col')}';
   final (out, err) = await _run(
-      'with a as (delete from public.event_matches where event_id = ${ev.id} '
+      'with c as (update public.match_predictions n set '
+      'pre_red_win_prob = o.pre_red_win_prob, pre_source = o.pre_source, '
+      'pre_predicted_at = o.pre_predicted_at, '
+      'red_win_prob = case when n.played then o.pre_red_win_prob else n.red_win_prob end '
+      'from public.match_predictions o '
+      'where n.event_id = ${ev.id} and n.division_id = $division '
+      'and o.event_id = ${ev.id} and o.division_id = $division '
+      'and n.match_id = any (array[$list]::integer[]) '
+      'and o.match_id <> all (array[$list]::integer[]) '
+      "and o.pre_source = 'live' and n.pre_source is distinct from 'live' "
+      'and o.round = n.round and o.instance = n.instance and o.matchnum = n.matchnum '
+      'and ${same('red_teams')} and ${same('blue_teams')} returning 1), '
+      'a as (delete from public.event_matches where event_id = ${ev.id} '
       'and division_id = $division and id <> all (array[$list]::integer[]) returning 1), '
       'b as (delete from public.match_predictions where event_id = ${ev.id} '
       'and division_id = $division and match_id <> all (array[$list]::integer[]) returning 1) '
-      "select (select count(*) from a) || '/' || (select count(*) from b);\n");
+      "select (select count(*) from a) || '/' || (select count(*) from b) "
+      "|| '/' || (select count(*) from c);\n");
   if (err != null) {
     log('reconcile ${ev.id}/$division FAILED $err');
     return;
   }
   final parts = out.trim().split('/');
-  if (parts.length == 2 && (parts[0] != '0' || parts[1] != '0')) {
+  if (parts.length == 3 && parts.any((p) => p != '0')) {
     log('reconcile ${ev.id} d$division: removed ${parts[0]} stale matches and '
-        '${parts[1]} stale predictions (the schedule was regenerated upstream)');
+        '${parts[1]} stale predictions, carried ${parts[2]} live predictions '
+        'to re-issued match ids');
   }
 }
 
@@ -783,7 +1015,7 @@ Future<void> _poll(Ev ev, EvState st, String state) async {
         priorRatings: priorR,
         priorPlayed: priorN,
         params: EngineParams.defaults,
-        net: MatchNet.active(),
+        net: _net,
       );
       if (!engine.hasSignal) continue; // same gate the app uses
 
@@ -945,7 +1177,7 @@ Future<void> _retro(Ev ev, EvState st, {bool markDone = true}) async {
             priorRatings: preR,
             priorPlayed: preN,
             params: EngineParams.defaults,
-            net: MatchNet.active(),
+            net: _net,
           );
         }
         if (engine.hasSignal && _usable(m)) {
@@ -1051,6 +1283,7 @@ Future<void> _runForever() async {
       if (now.difference(catalogAt) >= _catalogReload) {
         await _loadCatalog();
         catalogAt = now;
+        if (!_releaseLoaded) await _loadRelease();
       }
       if (now.difference(apiSyncAt) >= _catalogApiSync && inflight == 0) {
         apiSyncAt = now;
@@ -1069,8 +1302,11 @@ Future<void> _runForever() async {
       // synchronously, so a poll never sees a half-built one.
       final boardDue =
           _boardDirty && now.difference(seasonAt) >= _boardDebounce;
-      if ((now.difference(seasonAt) >= _seasonRefresh && inflight == 0) ||
-          boardDue) {
+      // Busy days keep some poll in flight, so after twice the interval the
+      // rebuild runs anyway: events that just settled must reach season form.
+      final floorDue = now.difference(seasonAt) >= _seasonRefresh &&
+          (inflight == 0 || now.difference(seasonAt) >= _seasonRefresh * 2);
+      if (floorDue || boardDue) {
         seasonAt = now;
         _boardDirty = false;
         try {

@@ -28,9 +28,27 @@ final engineParamsProvider = StateProvider<EngineParams>(
 /// from its own corpus or adopted from a teammate, falling back to the
 /// exact-baseline pass-through. Watched by every prediction call site so a
 /// newly-learned net takes effect without a restart.
-final learnedNetProvider = StateProvider<MatchNet>(
-  (ref) => ModelTuner.loadNet(ref.watch(sharedPreferencesProvider)),
-);
+final learnedNetProvider = StateProvider<MatchNet>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  // A device that hasn't learned a net of its own (every web visitor; the
+  // web never trains) predicts with the server's season-trained one as soon
+  // as it loads. A device that has keeps its own: the server's net is one of
+  // the candidates it re-scores on its own matches (see _learn).
+  if (!ModelTuner.hasLocalNet(prefs)) {
+    ref.listen(modelReleaseProvider, (_, next) {
+      final net = MatchNet.deserialize(next.valueOrNull);
+      if (net != null) ref.controller.state = net;
+    }, fireImmediately: true);
+  }
+  return ModelTuner.loadNet(prefs);
+});
+
+/// The server's newest kept net for the active season (weights), or null.
+final modelReleaseProvider = FutureProvider<String?>((ref) async {
+  final season = await ref.watch(activeSeasonProvider.future);
+  if (season == null) return null;
+  return ref.watch(supabaseServiceProvider).getModelRelease(season.id);
+});
 
 /// A stable random id for this install, used only to key this device's row
 /// in the shared weights table. Not the user id — see
@@ -436,9 +454,14 @@ Future<void> _learn(
     }
   }
 
-  // Pull teammates' nets and keep one only if it beats ours on OUR matches.
+  // Pull teammates' nets and the server's, and keep one only if it beats
+  // ours on OUR matches.
+  final release = await supabase.getModelRelease(seasonId);
   final adopted = await ModelTuner.adoptBestShared(
-    candidateWeights: await supabase.getSharedNets(seasonId),
+    candidateWeights: [
+      ...await supabase.getSharedNets(seasonId),
+      ?release,
+    ],
     seasonMatches: corpus,
     prefs: prefs,
   );
