@@ -156,12 +156,9 @@ class _AppShellState extends ConsumerState<AppShell>
             urlTrueSkill: _routes[AppTab.ranks]!.trueSkill,
           ),
         ),
-        // A form, not a feed: Settings keeps the medium cap even on a wide
-        // window.
-        const ContentCap(
-          maxWidth: Breakpoints.mediumContentMax,
-          child: SettingsScreen(),
-        ),
+        // Settings lays its sections out in two columns on a wide window
+        // (SettingsScreen), so it takes the full content width.
+        const ContentCap(child: SettingsScreen()),
       ];
       return FadeTransition(
         opacity: curved,
