@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/event.dart';
+import '../services/season_records.dart';
 import 'app_providers.dart';
 import 'data_providers.dart';
 
@@ -55,4 +56,65 @@ final scorecardProvider = FutureProvider<Scorecard?>((ref) async {
   if (season == null) return null;
   final r = await ref.watch(supabaseServiceProvider).getScorecard(season.id);
   return r == null ? null : Scorecard(r.$1, r.$2, r.$3, r.$4);
+});
+
+/// The season's standout matches, from the server's priced matches. Any part
+/// can be null (nothing priced yet, or the query failed); [events] holds the
+/// events those records happened at.
+class SeasonRecords {
+  final ScoreRecord? qualScore;
+  final ScoreRecord? elimScore;
+  final UpsetRecord? upset;
+  final Map<int, VexEvent> events;
+
+  const SeasonRecords({
+    this.qualScore,
+    this.elimScore,
+    this.upset,
+    this.events = const {},
+  });
+
+  bool get isEmpty => qualScore == null && elimScore == null && upset == null;
+
+  /// Every team id the records mention, for one batch name lookup.
+  Iterable<int> get teamIds => [
+        ...?qualScore?.teams,
+        ...?elimScore?.teams,
+        ...?upset?.winners,
+      ];
+}
+
+final seasonRecordsProvider = FutureProvider<SeasonRecords?>((ref) async {
+  final season = await ref.watch(activeSeasonProvider.future);
+  if (season == null) return null;
+  final db = ref.watch(supabaseServiceProvider);
+  final (qual, elim, upsets) = await (
+    db.getTopScoringMatches(elimination: false),
+    db.getTopScoringMatches(elimination: true),
+    db.getUpsetCandidates(),
+  ).wait;
+  final records = SeasonRecords(
+    qualScore: SeasonRecordPicks.highestScore(qual),
+    elimScore: SeasonRecordPicks.highestScore(elim),
+    upset: SeasonRecordPicks.biggestUpset(upsets),
+  );
+  if (records.isEmpty) return null;
+  final eventIds = {
+    records.qualScore?.eventId,
+    records.elimScore?.eventId,
+    records.upset?.eventId,
+  }.whereType<int>();
+  final events = <int, VexEvent>{};
+  await Future.wait([
+    for (final id in eventIds)
+      db.getEventById(id).then((e) {
+        if (e != null) events[id] = e;
+      }),
+  ]);
+  return SeasonRecords(
+    qualScore: records.qualScore,
+    elimScore: records.elimScore,
+    upset: records.upset,
+    events: events,
+  );
 });

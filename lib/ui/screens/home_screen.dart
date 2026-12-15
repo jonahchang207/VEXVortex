@@ -1012,6 +1012,7 @@ class _BoardContent {
   List<Widget> side() => const [
     LiveNowCard(),
     SeasonLeadersCard(),
+    SeasonRecordsCard(),
     ScorecardCard(),
   ];
 

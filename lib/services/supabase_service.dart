@@ -11,6 +11,7 @@ import '../models/skill.dart';
 import '../models/team.dart';
 import '../services/forecast_service.dart' show ModelRecord;
 import 'event_stats.dart' show SeasonCutoffs;
+import '../services/season_records.dart';
 import '../utils/date_helpers.dart';
 import '../utils/trueskill.dart';
 import '../utils/logger.dart';
@@ -508,6 +509,64 @@ class SupabaseService {
     } catch (e) {
       log.w('getEventModelRecord failed: $e');
       return null;
+    }
+  }
+
+  /// The highest-scoring played matches this season, qualification (round 2)
+  /// or elimination (round > 2). PostgREST can't take the max of two columns,
+  /// so this asks for the top few by each alliance's score; the caller picks
+  /// the best of them.
+  Future<List<RecordMatch>> getTopScoringMatches(
+      {required bool elimination, int limit = 3}) async {
+    if (!enabled) return const [];
+    try {
+      final out = <RecordMatch>[];
+      for (final col in const ['red_score', 'blue_score']) {
+        var q = _client
+            .from('match_predictions')
+            .select(
+                'match_id,event_id,round,red_teams,blue_teams,red_score,blue_score,pre_red_win_prob')
+            .eq('played', true);
+        q = elimination ? q.gt('round', 2) : q.eq('round', 2);
+        final rows = await q.order(col, ascending: false).limit(limit);
+        for (final r in rows.whereType<Map<String, dynamic>>()) {
+          final m = RecordMatch.fromRow(r);
+          if (m != null) out.add(m);
+        }
+      }
+      return out;
+    } catch (e) {
+      log.w('getTopScoringMatches failed: $e');
+      return const [];
+    }
+  }
+
+  /// Played qualification matches with the most lopsided frozen pre-match odds
+  /// (the [limit] lowest and the [limit] highest `pre_red_win_prob`). Whichever
+  /// side was the underdog and still won is an upset; the caller decides.
+  Future<List<RecordMatch>> getUpsetCandidates({int limit = 40}) async {
+    if (!enabled) return const [];
+    try {
+      final out = <RecordMatch>[];
+      for (final ascending in const [true, false]) {
+        final rows = await _client
+            .from('match_predictions')
+            .select(
+                'match_id,event_id,round,red_teams,blue_teams,red_score,blue_score,pre_red_win_prob')
+            .eq('played', true)
+            .eq('round', 2)
+            .not('pre_red_win_prob', 'is', null)
+            .order('pre_red_win_prob', ascending: ascending)
+            .limit(limit);
+        for (final r in rows.whereType<Map<String, dynamic>>()) {
+          final m = RecordMatch.fromRow(r);
+          if (m != null) out.add(m);
+        }
+      }
+      return out;
+    } catch (e) {
+      log.w('getUpsetCandidates failed: $e');
+      return const [];
     }
   }
 

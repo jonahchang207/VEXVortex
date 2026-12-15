@@ -2,8 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../models/event.dart';
+import '../../models/team.dart';
 import '../../providers/desktop_providers.dart';
 import '../../providers/leaderboard_providers.dart';
+import '../../services/season_records.dart';
+import '../../utils/date_helpers.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
@@ -336,6 +340,162 @@ class ScorecardCard extends ConsumerWidget {
             style:
                 theme.textTheme.bodySmall?.copyWith(color: glass.textSecondary),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The season's standout matches and its top skills score: highest
+/// qualification and elimination alliance scores, the biggest upset by the
+/// model's frozen pre-match odds, and the #1 Robot Skills run. Each row fills
+/// only when its data does; the card hides when none do.
+class SeasonRecordsCard extends ConsumerWidget {
+  const SeasonRecordsCard({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final records = ref.watch(seasonRecordsProvider).valueOrNull;
+    // The skills board is season-wide only while no event scope is picked.
+    final scoped = ref.watch(leaderboardEventProvider) != null;
+    final skills = scoped
+        ? null
+        : ref.watch(skillsLeaderboardProvider).valueOrNull?.data.firstOrNull;
+    if ((records == null || records.isEmpty) && skills == null) {
+      return const SizedBox.shrink();
+    }
+    final teams = ref
+            .watch(teamRecordsProvider(teamNamesKey(records?.teamIds ?? [])))
+            .valueOrNull ??
+        const <int, Team>{};
+    String numbers(List<int> ids) =>
+        ids.map((id) => teams[id]?.number ?? '#$id').join(' · ');
+
+    Widget row({
+      required String label,
+      required String value,
+      required String? versus,
+      required String teamsLine,
+      Color? rule,
+      VexEvent? event,
+      VoidCallback? onTap,
+    }) {
+      final when = event?.start;
+      final where = event == null
+          ? null
+          : when == null
+              ? event.name
+              : '${event.name} · ${DateHelpers.monthDay(when)}';
+      return InkWell(
+        borderRadius: VortexShapes.droplet,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                      color: glass.textSecondary, letterSpacing: 0.6)),
+              const SizedBox(height: 2),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (rule != null)
+                    Container(
+                        width: 3,
+                        height: 18,
+                        margin: const EdgeInsets.only(right: 8, bottom: 4),
+                        color: rule),
+                  BoardStat(value,
+                      style: theme.textTheme.headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.w800)),
+                  if (versus != null) ...[
+                    const SizedBox(width: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 3),
+                      child: Text(versus,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                              color: glass.textSecondary,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ],
+              ),
+              Text(teamsLine,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall),
+              if (where != null)
+                Text(where,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: glass.textSecondary)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Color side(bool red) =>
+        red ? VortexColors.allianceRed : VortexColors.allianceBlue;
+    Widget score(String label, ScoreRecord r) => row(
+          label: label,
+          value: '${r.score}',
+          versus: 'vs ${r.opposingScore}',
+          teamsLine: numbers(r.teams),
+          rule: side(r.onRed),
+          event: records?.events[r.eventId],
+          onTap: () => AppNav.openEvent(context,
+              event: records?.events[r.eventId], eventId: r.eventId),
+        );
+
+    final rows = <Widget>[
+      if (records?.qualScore case final r?)
+        score('HIGHEST QUALIFICATION SCORE', r),
+      if (records?.elimScore case final r?)
+        score('HIGHEST ELIMINATION SCORE', r),
+      if (records?.upset case final u?)
+        row(
+          label:
+              'BIGGEST UPSET · WON AT ${SeasonRecordPicks.percent(u.winProb)}',
+          value: '${u.winnerScore}',
+          versus: 'vs ${u.loserScore}',
+          teamsLine: numbers(u.winners),
+          rule: side(u.winnerIsRed),
+          event: records?.events[u.eventId],
+          onTap: () => AppNav.openEvent(context,
+              event: records?.events[u.eventId], eventId: u.eventId),
+        ),
+      if (skills != null && skills.combined > 0)
+        row(
+          label: 'TOP SKILLS SCORE',
+          value: '${skills.combined}',
+          versus: '${skills.driverBest} + ${skills.programmingBest}',
+          teamsLine: skills.team.name,
+          onTap: () => AppNav.openTeam(context,
+              teamId: skills.team.id, teamNumber: skills.team.name),
+        ),
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
+
+    return GlassContainer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _CardHeader(
+            icon: Icons.military_tech_rounded,
+            color: VortexColors.infoBlue, // steel head: not a live lamp
+            title: 'Season records',
+          ),
+          const SizedBox(height: 4),
+          for (final (i, r) in rows.indexed) ...[
+            if (i > 0) Divider(height: 1, thickness: 0.5, color: glass.border),
+            r,
+          ],
         ],
       ),
     );
