@@ -14,7 +14,7 @@ import 'leaderboard_tile.dart';
 ///
 /// Motion is the board's: headline numbers roll on [BoardStat] when the page
 /// opens, gauges grow to their value in under 300 ms ([_Grow]) and glide on
-/// a live refresh, rows fall open via their grouped board. Nothing is amber
+/// a live refresh, rows fall open via their grouped board. Nothing is lit
 /// here — a forecast is neither live nor selected. With Reduce Motion on,
 /// values simply appear.
 class ForecastSection extends StatefulWidget {
@@ -202,8 +202,8 @@ class _ForecastSectionState extends State<ForecastSection> {
             ),
           ] else ...[
             const SizedBox(height: 14),
-            // Schedule progress: a steel gauge (amber is only for what is
-            // live or selected).
+            // Schedule progress: a steel gauge (green is for what is live,
+            // red for what is selected).
             _Grow(
               value: progress,
               builder: (v) => _Bar(value: v, height: 5),
@@ -615,7 +615,7 @@ class _Grow extends StatelessWidget {
 }
 
 /// A flat steel gauge on the frame rule: steel-light fill, or letter white
-/// when [strong]. No amber (not live), no green (not the connection dot).
+/// when [strong]. No red (not selected), no green (not live).
 class _Bar extends StatelessWidget {
   final double value;
   final double height;
@@ -640,7 +640,7 @@ class _Bar extends StatelessWidget {
 }
 
 /// A steel note chip (an untinted plate with steel ink): context about the
-/// forecast, which is neither live nor selected, so never amber.
+/// forecast, which is neither live nor selected, so never red or green.
 class _SteelNote extends StatelessWidget {
   final IconData icon;
   final String text;
@@ -688,7 +688,7 @@ class _RankChange extends StatelessWidget {
           style: theme.textTheme.labelMedium?.copyWith(color: glass.textSecondary));
     }
     final up = c > 0;
-    // Steel, not amber/red: the arrow and ink weight carry the direction.
+    // Steel, not red/green: the arrow and ink weight carry the direction.
     final color = up ? glass.textPrimary : glass.textSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,

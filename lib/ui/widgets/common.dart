@@ -58,7 +58,7 @@ class _WebSelectableState extends State<_WebSelectable> {
 
 /// Pointer + keyboard affordances for a bare tap target (chips, small
 /// controls) that isn't a [GlassContainer]: click cursor, Enter/Space
-/// activation, and a 2 px amber focus ring traced around [shape] when
+/// activation, and a 2 px red focus ring traced around [shape] when
 /// reached by keyboard. Inert on touch — the child renders exactly as before.
 ///
 /// [hitPadding] grows the touch area around the visual without moving the
@@ -194,7 +194,7 @@ class IconChip extends StatelessWidget {
 
   /// Whichever ink — white or flap black — has the higher measured
   /// contrast on [fill]. (Flutter's brightness estimate calls the board's
-  /// amber "dark" and puts white on it at 2.8:1.)
+  /// red "dark" and puts white on it at 2.8:1.)
   static Color glyphOn(Color fill) {
     final l = fill.computeLuminance();
     final onWhite = 1.05 / (l + 0.05);
@@ -206,8 +206,8 @@ class IconChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // A steel plate, like the board's button faces. Only an alert keeps
-    // its hue. (Amber can't be singled out here: dark mode's primary IS the
-    // lamp colour, so callers passing primary would light every badge.)
+    // its hue. (Red can't be singled out here: primary is the selected
+    // colour, so callers passing primary would light every badge.)
     final glass = GlassPalette.of(context);
     final keep = color == VortexColors.alertRed;
     final fill = keep ? VortexColors.alertRed : glass.fillStrong;
@@ -248,7 +248,7 @@ class ConnectionDot extends ConsumerWidget {
     final status =
         ref.watch(connectionStatusProvider).value ?? sync.status;
     final (color, label) = switch (status) {
-      // Green = on time; amber is reserved for live matches.
+      // Green = connected and on time, the same lamp green as live matches.
       ConnectionStatus.live =>
         (VortexColors.brandSecondary, 'Live — VEX API connected'),
       ConnectionStatus.cached => (VortexColors.stale, 'Cached — API offline'),

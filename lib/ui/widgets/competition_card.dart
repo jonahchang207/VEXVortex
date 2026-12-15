@@ -251,7 +251,7 @@ class CompetitionCard extends StatelessWidget {
   }
 }
 
-/// An event's level as a small steel plate (amber for Worlds/Signature).
+/// An event's level as a small steel plate (the same for every level).
 class _LevelTag extends StatelessWidget {
   final String level;
   const _LevelTag(this.level);

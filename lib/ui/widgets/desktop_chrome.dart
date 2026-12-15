@@ -7,7 +7,7 @@ import 'flap.dart';
 import 'top_search.dart';
 
 /// Desktop header — the top of the board: the wordmark on split flaps, the
-/// four destinations as tabs (the open one lit amber with a lamp-line under
+/// four destinations as tabs (the open one lit red with a lamp-line under
 /// it), live search and the connection lamp on the right.
 class DesktopTopBar extends StatelessWidget {
   final AppTab selected;

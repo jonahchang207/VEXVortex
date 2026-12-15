@@ -441,8 +441,8 @@ class _NoteEditorState extends ConsumerState<_NoteEditor> {
   }
 }
 
-/// A toggle plate: steel, lit with the amber frame while selected (selected
-/// is one of the three things amber means). Press dips the opacity.
+/// A toggle plate: steel, lit with the red frame while selected (selected
+/// is one of the three things red means). Press dips the opacity.
 class _Plate extends StatelessWidget {
   final String label;
   final bool on;
@@ -460,7 +460,7 @@ class _Plate extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
-    final amber = theme.colorScheme.primary;
+    final accent = theme.colorScheme.primary;
     return Semantics(
       button: true,
       toggled: on,
@@ -482,10 +482,10 @@ class _Plate extends StatelessWidget {
               constraints: const BoxConstraints(minWidth: 36),
               decoration: BoxDecoration(
                 color: on
-                    ? Color.alphaBlend(amber.withValues(alpha: 0.10), glass.fillStrong)
+                    ? Color.alphaBlend(accent.withValues(alpha: 0.10), glass.fillStrong)
                     : glass.fillStrong,
                 borderRadius: const BorderRadius.all(Radius.circular(3)),
-                border: Border.all(color: on ? amber : glass.border),
+                border: Border.all(color: on ? accent : glass.border),
               ),
               child: Center(
                 widthFactor: 1,
@@ -494,7 +494,7 @@ class _Plate extends StatelessWidget {
                   style: theme.textTheme.labelMedium?.copyWith(
                     letterSpacing: 1.1,
                     color:
-                        on ? VortexColors.onTint(context, amber) : glass.textPrimary,
+                        on ? VortexColors.onTint(context, accent) : glass.textPrimary,
                   ),
                 ),
               ),

@@ -142,7 +142,7 @@ void main() {
       testWidgets('stat boards: sort lamp, lit values, own-team row, gauges',
           (tester) async {
         await _withContext(tester, brightness, (context) {
-          // The team's own row keeps a 6% amber wash over the panel.
+          // The team's own row keeps a 6% red wash over the panel.
           final ownRow = _over(scheme.primary, 0.06, glass.fill);
           for (final (surfaceName, surface) in [
             ('card', glass.fill),
@@ -179,8 +179,8 @@ void main() {
         }
       });
 
-      test('event levels are plain steel plates (amber means live)', () {
-        // Amber is the lamp: on field, live, selected. No event level is
+      test('event levels are plain steel plates (green means live)', () {
+        // Green is the lamp (on field, live); red is selected. No event level is
         // hue-coded, so a level tag can never be mistaken for a live state.
         for (final level in [
           'World',

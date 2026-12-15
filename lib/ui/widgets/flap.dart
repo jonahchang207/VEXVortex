@@ -27,7 +27,7 @@ class FlapText extends StatelessWidget {
   /// or codes lines up like a board column.
   final int minCells;
 
-  /// Ink for the characters (letter white by default; amber for a lamp).
+  /// Ink for the characters (letter white by default; green for a lamp).
   final Color? ink;
 
   /// Blank flaps go before the text (a right-aligned number column, like
@@ -336,7 +336,7 @@ class _FlapCellState extends State<_FlapCell> with TickerProviderStateMixin {
   }
 }
 
-/// The amber lamp: a small lit dot that marks "on field / live" on a row.
+/// The green lamp: a small lit dot that marks "on field / live" on a row.
 class Lamp extends StatelessWidget {
   final double size;
   final Color color;

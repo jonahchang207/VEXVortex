@@ -8,7 +8,7 @@ import 'flap.dart';
 import 'glass_container.dart';
 
 /// A rank on split flaps, two cells wide so a column of ranks lines up like
-/// a board column. Your team's rank lights amber.
+/// a board column. Your team's rank lights red.
 class RankBadge extends StatelessWidget {
   final int rank;
   final bool highlighted;
@@ -288,7 +288,7 @@ class RankingTile extends StatelessWidget {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     // The projection is steel: a forecast is neither live nor an alert, so
-    // direction is carried by the arrow and ink weight, not amber/red.
+    // direction is carried by the arrow and ink weight, not red or green.
     final up = projectedRank != null && projectedRank! < ranking.rank;
     final projection = projectedRank != null && projectedRank != ranking.rank
         ? (

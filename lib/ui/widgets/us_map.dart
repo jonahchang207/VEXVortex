@@ -330,7 +330,7 @@ class UsMap extends ConsumerStatefulWidget {
   /// back null. Without it, states don't light up or take taps.
   final ValueChanged<UsState?>? onStateTap;
 
-  /// The picked state: outlined amber, and the camera frames it.
+  /// The picked state: outlined red, and the camera frames it.
   final String? selectedStateId;
 
   /// A line under the state's name in the hover label ("8 events").
@@ -1206,7 +1206,7 @@ class _UsMapPainter extends CustomPainter {
     }
     canvas.restore();
 
-    // The picked state carries a faint amber wash; the hovered one steps a
+    // The picked state carries a faint red wash; the hovered one steps a
     // shade lighter. Both sit under the state lines so the rules stay crisp.
     final picked = selectedState;
     final hovered = hover.value?.id == picked?.id ? null : hover.value;
@@ -1288,7 +1288,7 @@ enum _Entrance { board, quiet }
 /// One pin. Your events are departure tags: the day of the month on black
 /// flaps in a steel plate, on a hairline stem down to the point it marks.
 /// Events live elsewhere are lamps; layer events (Signature) are small steel
-/// plates. Selected lights the frame amber; hover warms it toward amber;
+/// plates. Selected lights the frame red; hover warms it toward red;
 /// press dips the opacity. Boards don't bounce: nothing here scales.
 class _PinMarker extends StatefulWidget {
   // Room below the point for a bare mark's tap square to centre on it.
@@ -1363,7 +1363,7 @@ class _PinMarkerState extends State<_PinMarker> with TickerProviderStateMixin {
   }
 
   /// A lit pin pulses — the lamp's ring spreading over the land, one ring
-  /// every 3 s (green for other teams' events, amber for yours). It marks
+  /// every 3 s (green for other teams' events, red for yours). It marks
   /// "being played right now" and nothing else.
   void _syncPulse() {
     final want = _lead.kind.lit && !MediaQuery.of(context).disableAnimations;

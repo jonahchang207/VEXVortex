@@ -346,7 +346,7 @@ void main() {
     expect(find.textContaining('errno 61'), findsOneWidget);
     await tester.tap(find.text('TRY AGAIN'));
     expect(retried, 1);
-    // The retry is a steel plate, not a filled amber lamp button.
+    // The retry is a steel plate, not a filled red button.
     expect(find.byType(FilledButton), findsNothing);
     expect(tester.takeException(), isNull);
   });

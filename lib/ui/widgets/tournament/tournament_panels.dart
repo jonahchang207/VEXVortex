@@ -15,7 +15,7 @@ import 'ticking.dart';
 
 // The live board's panels. Every number is Barlow Condensed (the theme's
 // label/title styles), sentences are Barlow body, panels are steel, lists are
-// one grouped board, and amber appears only for what is on field / live /
+// one grouped board, and colour appears only for what is on field / live /
 // yours: the lamp, ON FIELD / QUEUE NOW, your rank on its flaps.
 
 TextStyle? _caption(BuildContext context) =>
@@ -326,7 +326,7 @@ class _NoNextMatch extends StatelessWidget {
   }
 }
 
-/// Rank (amber flaps: it is yours and live), its latest move, record, and
+/// Rank (red flaps: it is yours), its latest move, record, and
 /// the model's odds for the next match.
 class _StandingStrip extends StatelessWidget {
   final LiveEventData data;
@@ -638,7 +638,7 @@ class _MyMatchRow extends StatelessWidget {
 
 // ───────────────────────────── PROJECTION ─────────────────────────────
 
-/// Where I stand now (amber flaps — mine, live) and where the model expects
+/// Where I stand now (red flaps — mine) and where the model expects
 /// me to finish, with the simulated odds behind it.
 class ProjectionPanel extends StatelessWidget {
   final ProjectionOutlook? projection;

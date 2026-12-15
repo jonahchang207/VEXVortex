@@ -1068,7 +1068,7 @@ class _HeaderCell extends StatelessWidget {
 }
 
 /// The boards' search box. Styled by the theme's input decoration (flap-black
-/// field, 4 px radius, amber focus ring); filtering happens per keystroke on
+/// field, 4 px radius, red focus ring); filtering happens per keystroke on
 /// the 100 rows already in memory, so there is nothing to debounce.
 class _BoardSearchField extends StatelessWidget {
   final TextEditingController controller;

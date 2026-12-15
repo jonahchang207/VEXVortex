@@ -526,7 +526,7 @@ class _AwardRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       bevel: 10,
       // Your award: the row's own-team wash. The icon plate stays steel —
-      // awards are not live, and amber is the lamp.
+      // awards are not live, and green is the lamp.
       emphasized: mine,
       child: Row(
         children: [

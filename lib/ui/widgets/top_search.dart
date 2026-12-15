@@ -411,7 +411,7 @@ class _ResultsPanel extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               children: [
-                // An action, not a lamp: letter-white ink, not amber.
+                // An action, not a lamp: letter-white ink, not red or green.
                 Expanded(
                   child: Text(
                     'All results for “${results.query}”',

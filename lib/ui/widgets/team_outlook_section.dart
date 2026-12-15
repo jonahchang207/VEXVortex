@@ -19,7 +19,7 @@ import 'glass_container.dart';
 ///
 /// Motion: headline numbers roll on [BoardStat] when the page opens; the
 /// percentile gauge and the form line ease in under 300 ms. Reduce Motion
-/// shows them at rest. Nothing here is amber — a rating is not live.
+/// shows them at rest. Nothing here is red or green — a rating is not live.
 class TeamOutlookSection extends StatelessWidget {
   final TeamOutlook outlook;
   final String seasonName;
@@ -578,7 +578,7 @@ class _Delta extends StatelessWidget {
   Widget build(BuildContext context) {
     final glass = GlassPalette.of(context);
     final up = delta >= 0;
-    // Steel: the arrow and ink weight say which way, not amber/red.
+    // Steel: the arrow and ink weight say which way, not red or green.
     final color = up ? glass.textPrimary : glass.textSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,

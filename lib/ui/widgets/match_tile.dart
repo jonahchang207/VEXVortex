@@ -12,7 +12,7 @@ import 'glass_container.dart';
 /// One match as a departure-board row: the match code on split flaps, red
 /// and blue alliances behind their coloured rules, and a status column —
 /// FINAL with the score once played, the model's odds and the clock before.
-/// A match on the field now lights the amber lamp. Wide rows put everything
+/// A match on the field now lights the green lamp. Wide rows put everything
 /// on one line; narrow rows (phone) stack the alliances under the code.
 ///
 /// Tapping the row opens a sheet listing the four teams — the row itself is
@@ -246,7 +246,7 @@ class MatchTile extends StatelessWidget {
     );
   }
 
-  /// FINAL + score, or the clock + the model's odds; amber lamp when the
+  /// FINAL + score, or the clock + the model's odds; green lamp when the
   /// match is on the field.
   Widget _status(BuildContext context,
       {bool alignEnd = false, bool compact = false, bool upsetTag = false}) {
@@ -307,7 +307,7 @@ class MatchTile extends StatelessWidget {
           alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
       children: [
         if (onField) ...[const Lamp(size: 9), const SizedBox(width: 6)],
-        // ON FIELD is the lit word on the board: row weight, amber.
+        // ON FIELD is the lit word on the board: row weight, green.
         Text(
           clock,
           style: (onField ? theme.textTheme.titleSmall : label)?.copyWith(

@@ -573,7 +573,7 @@ enum NextMatchState {
 
   upcoming;
 
-  /// Lit states take the amber lamp (on field / about to be).
+  /// Lit states take the green lamp (on field / about to be).
   bool get lit => this == onField || this == queueNow;
 
   String get label => switch (this) {

@@ -294,7 +294,7 @@ class StatBoard<R, S> extends StatelessWidget {
       onTap: onTap == null ? null : () => onTap!(r),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       bevel: 10,
-      // Your own team keeps the board's faint amber wash.
+      // Your own team keeps the board's faint red wash.
       emphasized: mine,
       child: content,
     );
@@ -302,7 +302,7 @@ class StatBoard<R, S> extends StatelessWidget {
 }
 
 /// One sortable column header: tracked steel caps; the active sort lights
-/// amber (it is the current selection) with an arrow for its direction. The
+/// red (it is the current selection) with an arrow for its direction. The
 /// hit area is the header's full 44 px height.
 class BoardHeaderCell extends StatelessWidget {
   final String label;
