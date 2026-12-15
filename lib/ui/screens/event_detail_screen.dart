@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -31,6 +32,7 @@ import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import '../widgets/app_title.dart';
 import '../widgets/board_motion.dart';
+import '../widgets/board_tabs.dart';
 import '../widgets/common.dart';
 import '../widgets/dot_mesh_background.dart';
 import '../widgets/export_csv.dart';
@@ -504,27 +506,39 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
         body: SafeArea(
           bottom: false,
           child: webSelectable(LayoutBuilder(builder: (context, box) {
-            // Desktop (a wide page or pane): info, at-a-glance stats and the
-            // section list in a sidebar, the section itself beside it.
+            // Desktop (a wide page or pane): info and the at-a-glance grid in
+            // a sidebar; beside it the section tabs pinned on top of the
+            // section itself, so the page's navigation never scrolls away.
             if (box.maxWidth >= 980) {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(
-                    width: 340,
+                    width: 320,
                     child: ListView(
-                      padding: EdgeInsets.fromLTRB(16, 4, 0, scrollEndPadding(context)),
+                      padding: EdgeInsets.fromLTRB(
+                          16, 4, 0, scrollEndPadding(context)),
                       children: [
                         _header(event),
                         const SizedBox(height: 12),
-                        _glance(event),
-                        const SizedBox(height: 12),
-                        _sideTabs(),
+                        _glanceGrid(event),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(child: _tabView()),
+                  // Sections pad their own left edge by 16, which is the gap
+                  // to the sidebar; the tab bar lines up with them.
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: _tabBar(),
+                        ),
+                        Expanded(child: _tabView()),
+                      ],
+                    ),
+                  ),
                 ],
               );
             }
@@ -536,7 +550,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                   child: _header(event, strip: true),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   child: _tabBar(),
                 ),
                 Expanded(child: _tabView()),
@@ -644,31 +658,12 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     );
   }
 
-  Widget _tabBar() {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    return GlassContainer(
-      padding: const EdgeInsets.all(4),
-      bevel: 12,
-      child: TabBar(
+  /// The section tabs, one board style on phone and desktop: caps labels,
+  /// the open one under a red rule (no tinted pill that muddies under red).
+  Widget _tabBar() => BoardTabBar(
         controller: _tabs,
-        dividerHeight: 0,
-        isScrollable: true,
-        tabAlignment: TabAlignment.start,
-        indicator: ShapeDecoration(
-          color: theme.colorScheme.primary.withValues(alpha: 0.16),
-          shape: const RoundedRectangleBorder(borderRadius: VortexShapes.chip),
-        ),
-        indicatorSize: TabBarIndicatorSize.tab,
-        labelColor: theme.colorScheme.primary,
-        unselectedLabelColor: glass.textSecondary,
-        labelStyle:
-            theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-        // 44 px: a full thumb target per tab.
-        tabs: [for (final (label, _) in _tabMeta) Tab(text: label, height: 44)],
-      ),
-    );
-  }
+        labels: [for (final (label, _) in _tabMeta) label],
+      );
 
   Widget _tabView() => TabBarView(
         controller: _tabs,
@@ -692,71 +687,6 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     ('Forecast', Icons.auto_graph_rounded),
     ('Picks', Icons.playlist_add_check_rounded),
   ];
-
-  /// The section list as a vertical sidebar menu (desktop).
-  Widget _sideTabs() {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    return GlassContainer(
-      padding: const EdgeInsets.all(6),
-      child: AnimatedBuilder(
-        animation: _tabs,
-        builder: (context, _) => Column(
-          children: [
-            for (final (i, (label, icon)) in _tabMeta.indexed)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 1),
-                child: Semantics(
-                  button: true,
-                  selected: _tabs.index == i,
-                  child: Material(
-                    color: _tabs.index == i
-                        ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                        : Colors.transparent,
-                    shape: const RoundedRectangleBorder(
-                        borderRadius: VortexShapes.chip),
-                    child: InkWell(
-                      customBorder: const RoundedRectangleBorder(
-                          borderRadius: VortexShapes.chip),
-                      onTap: () => _tabs.animateTo(i),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 44),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
-                          child: Row(
-                            children: [
-                              Icon(icon,
-                                  size: 19,
-                                  color: _tabs.index == i
-                                      ? theme.colorScheme.primary
-                                      : glass.textSecondary),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(label.toUpperCase(),
-                                    style: theme.textTheme.labelLarge?.copyWith(
-                                      fontWeight: _tabs.index == i
-                                          ? FontWeight.w700
-                                          : FontWeight.w600,
-                                      color: _tabs.index == i
-                                          ? VortexColors.onTint(context,
-                                              theme.colorScheme.primary)
-                                          : glass.textPrimary,
-                                    )),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 
   // ───────────────────────────── at a glance ─────────────────────────────
 
@@ -914,39 +844,63 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     );
   }
 
-  /// At a glance (desktop sidebar panel).
-  Widget _glance(VexEvent event) {
+  /// At a glance (desktop sidebar panel): the facts as a two-up grid, so the
+  /// whole panel fits beside the header instead of pushing the page's
+  /// navigation off the screen. Short figures take half the width; long text
+  /// (team names, "NOT SCHEDULED") and long labels take the full width, and
+  /// go after the figures so the halves pack without holes.
+  Widget _glanceGrid(VexEvent event) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
+    bool full(_Fact f) =>
+        (!f.numeric && f.value.length > 10) || f.label.length > 14;
     return GlassContainer(
-      child: _glanceBuilder(
-        event,
-        (facts) => Column(
+      child: _glanceBuilder(event, (facts) {
+        final ordered = [
+          for (final f in facts)
+            if (!full(f)) f,
+          for (final f in facts)
+            if (full(f)) f,
+        ];
+        return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('AT A GLANCE',
                 style: theme.textTheme.labelLarge?.copyWith(
                     letterSpacing: 1.8, color: glass.textSecondary)),
-            const SizedBox(height: 6),
-            for (final f in facts)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: webTooltip(
-                  f.hint ?? f.label,
-                  Row(
-                    children: [
-                      Text(f.label,
-                          style: theme.textTheme.labelMedium
-                              ?.copyWith(color: glass.textSecondary)),
-                      const SizedBox(width: 12),
-                      Expanded(child: _factValue(f, alignEnd: true)),
-                    ],
-                  ),
-                ),
-              ),
+            const SizedBox(height: 12),
+            LayoutBuilder(builder: (context, box) {
+              final half = (box.maxWidth - 12) / 2;
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final f in ordered)
+                    SizedBox(
+                      width: full(f) ? box.maxWidth : half,
+                      child: webTooltip(
+                        f.hint ?? f.label,
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(f.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                    letterSpacing: 1.2,
+                                    color: glass.textSecondary)),
+                            const SizedBox(height: 2),
+                            _factValue(f),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            }),
           ],
-        ),
-      ),
+        );
+      }),
     );
   }
 
@@ -1333,34 +1287,60 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                   ? null
                   : '${upsets.length} UPSET${upsets.length == 1 ? '' : 'S'}';
               return LayoutBuilder(builder: (context, constraints) {
-                final wide = MatchTile.wideIn(constraints.maxWidth);
-                return ListView(
-                  padding: EdgeInsets.fromLTRB(
-                      16, 0, 16, scrollEndPadding(context)),
-                  children: [
-                    _BoardCaption(
-                      next.isEmpty
-                          ? 'RESULTS'
-                          : done.isEmpty
-                              ? 'SCHEDULE'
-                              : 'ON FIELD & UP NEXT',
-                      trailing: [
-                        if (quals.isNotEmpty)
-                          'QUALIFICATIONS · $qualsPlayed / ${quals.length} PLAYED',
-                        if (next.isEmpty) ?upsetNote,
-                      ].join(' · '),
-                    ),
-                    if (wide) MatchTile.header(context),
-                    GroupedColumn(children: [
-                      for (final m in next.isEmpty ? results : next) tile(m),
-                    ]),
-                    if (live) ...[
-                      _BoardCaption('RESULTS · NEWEST FIRST',
-                          trailing: upsetNote ?? ''),
+                // On a wide page the two groups sit side by side; below
+                // that they stack in the same order as before.
+                final twoUp = live && constraints.maxWidth >= 820;
+                final columnWidth = twoUp
+                    ? (constraints.maxWidth - 32 - 16) / 2
+                    : constraints.maxWidth - 32;
+                final wide = MatchTile.wideIn(columnWidth + 32);
+                List<Widget> group(
+                        String title, String trailing, List<VexMatch> ms) =>
+                    [
+                      _BoardCaption(title, trailing: trailing),
                       if (wide) MatchTile.header(context),
-                      GroupedColumn(
-                          children: [for (final m in results) tile(m)]),
-                    ],
+                      GroupedColumn(children: [for (final m in ms) tile(m)]),
+                    ];
+                final first = group(
+                  next.isEmpty
+                      ? 'RESULTS'
+                      : done.isEmpty
+                          ? 'SCHEDULE'
+                          : 'ON FIELD & UP NEXT',
+                  [
+                    if (quals.isNotEmpty)
+                      'QUALIFICATIONS · $qualsPlayed / ${quals.length} PLAYED',
+                    if (next.isEmpty) ?upsetNote,
+                  ].join(' · '),
+                  next.isEmpty ? results : next,
+                );
+                final second = live
+                    ? group('RESULTS · NEWEST FIRST', upsetNote ?? '', results)
+                    : const <Widget>[];
+                return ListView(
+                  padding:
+                      EdgeInsets.fromLTRB(16, 0, 16, scrollEndPadding(context)),
+                  children: [
+                    if (twoUp)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: first,
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: second,
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[...first, ...second],
                     if (upsets.isNotEmpty)
                       _Footnote(
                         'UPSET: the winner had under a 35% chance before the '
@@ -1470,6 +1450,15 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
 
   // ───────────────────────────── teams ─────────────────────────────
 
+  /// How many side-by-side boards a list gets at [width]: [two] px for two,
+  /// [three] (when given) for three. One column is today's look.
+  static int _boardColumns(double width, double two, double? three) =>
+      three != null && width >= three
+          ? 3
+          : width >= two
+              ? 2
+              : 1;
+
   Widget _teamsTab() {
     return FutureBuilder<List<Team>>(
       future: _teamsFuture,
@@ -1506,11 +1495,24 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
           builder: (context, rankSnap) {
             final records = rankSnap.data ?? const <int, Ranking>{};
             return LayoutBuilder(builder: (context, box) {
-              final wide = box.maxWidth - 32 - 8 - 28 >= Breakpoints.wideRow;
+              final columns = _boardColumns(box.maxWidth, 760, 1200);
+              final colWidth =
+                  (box.maxWidth - 32 - 16 * (columns - 1)) / columns;
+              final wide = colWidth - 8 - 28 >= Breakpoints.wideRow;
+              // Column-major: the first ⌈n/N⌉ teams fill column one, so the
+              // list still reads down each column. Rows are built lazily as
+              // one slice per column per line (a Worlds field is hundreds).
+              final perColumn = (teams.length / columns).ceil();
+              Widget row(int j) => _teamRow(teams[j],
+                  wide: wide,
+                  rating: ratings[teams[j].id],
+                  fieldRank: fieldRank[teams[j].id],
+                  fieldSize: ratings.length,
+                  record: records[teams[j].id]);
               return ListView.builder(
                 padding: EdgeInsets.fromLTRB(
                     16, 12, 16, scrollEndPadding(context)),
-                itemCount: teams.length + 2,
+                itemCount: perColumn + 2,
                 itemBuilder: (context, i) {
                   if (i == 0) {
                     return _BoardCaption('REGISTERED TEAMS',
@@ -1521,17 +1523,28 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                   if (i == 1) {
                     return wide ? _teamsHeader() : const SizedBox.shrink();
                   }
-                  final j = i - 2;
-                  final t = teams[j];
-                  return GroupedRow(
-                    index: j,
-                    count: teams.length,
-                    child: _teamRow(t,
-                        wide: wide,
-                        rating: ratings[t.id],
-                        fieldRank: fieldRank[t.id],
-                        fieldSize: ratings.length,
-                        record: records[t.id]),
+                  final line = i - 2;
+                  if (columns == 1) {
+                    return GroupedRow(
+                        index: line, count: teams.length, child: row(line));
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var c = 0; c < columns; c++) ...[
+                        if (c > 0) const SizedBox(width: 16),
+                        Expanded(
+                          child: () {
+                            final j = c * perColumn + line;
+                            final inColumn = math.min(
+                                perColumn, teams.length - c * perColumn);
+                            if (line >= inColumn) return const SizedBox();
+                            return GroupedRow(
+                                index: line, count: inColumn, child: row(j));
+                          }(),
+                        ),
+                      ],
+                    ],
                   );
                 },
               );
@@ -1763,8 +1776,6 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
   // ───────────────────────────── awards ─────────────────────────────
 
   Widget _awardsTab() {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
     return FutureBuilder<List<Award>>(
       future: _awardsFuture,
       builder: (context, snap) {
@@ -1782,101 +1793,134 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
             message: 'Awards haven\'t been announced yet.',
           );
         }
-        return ListView.builder(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-          itemCount: awards.length,
-          itemBuilder: grouped(awards.length, (context, i) {
-            final a = awards[i];
-            return GlassContainer(
-              margin: const EdgeInsets.only(bottom: 8),
+        return LayoutBuilder(builder: (context, box) {
+          final columns = _boardColumns(box.maxWidth, 760, null);
+          if (columns == 1) {
+            return ListView.builder(
               padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              bevel: 10,
-              child: Row(
+                  EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+              itemCount: awards.length,
+              itemBuilder: grouped(
+                  awards.length, (context, i) => _awardRow(awards[i])),
+            );
+          }
+          // Column-major, so the ceremony order reads down each column.
+          final perColumn = (awards.length / columns).ceil();
+          return ListView(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+            children: [
+              Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const IconChip(icon: Icons.emoji_events_rounded),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(a.cleanTitle,
-                            style: theme.textTheme.titleSmall),
-                        // An award listed before the ceremony has no winner
-                        // yet — say so instead of leaving a bare title.
-                        if (a.teamWinners.isEmpty &&
-                            a.individualWinners.isEmpty) ...[
-                          const SizedBox(height: 3),
-                          Text('Not awarded yet',
-                              style: theme.textTheme.bodySmall
-                                  ?.copyWith(color: glass.textSecondary)),
-                        ],
-                        if (a.individualWinners.isNotEmpty) ...[
-                          const SizedBox(height: 3),
-                          Text(a.individualWinners.join(', '),
-                              style: theme.textTheme.bodySmall
-                                  ?.copyWith(color: glass.textSecondary)),
-                        ],
-                        if (a.teamWinners.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              // Each winner is a chip through to the team.
-                              for (final w in a.teamWinners)
-                                TapTarget(
-                                  onTap: w.team.id != 0
-                                      ? () =>
-                                          _openTeam(teamId: w.team.id)
-                                      : null,
-                                  semanticLabel: 'Team ${w.team.name}',
-                                  child: GlassChip(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 5),
-                                    child: Text(
-                                      w.team.name,
-                                      style: theme.textTheme.labelMedium
-                                          ?.copyWith(
-                                        color: glass.textPrimary,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                        if (a.qualifications.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final q in a.qualifications)
-                                GlassChip(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  child: Text(
-                                    'QUALIFIES: ${q.toUpperCase()}',
-                                    style: theme.textTheme.labelSmall
-                                        ?.copyWith(
-                                      color: glass.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ],
+                  for (var c = 0; c < columns; c++) ...[
+                    if (c > 0) const SizedBox(width: 16),
+                    Expanded(
+                      child: GroupedColumn(children: [
+                        for (final a in awards.skip(c * perColumn).take(perColumn))
+                          _awardRow(a),
+                      ]),
                     ),
-                  ),
+                  ],
                 ],
               ),
-            );
-          }),
-        );
+            ],
+          );
+        });
       },
+    );
+  }
+
+  /// One award as a board row: title, winners (each a chip to the team) and
+  /// what it qualifies for.
+  Widget _awardRow(Award a) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return GlassContainer(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding:
+          const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      bevel: 10,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const IconChip(icon: Icons.emoji_events_rounded),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(a.cleanTitle,
+                    style: theme.textTheme.titleSmall),
+                // An award listed before the ceremony has no winner
+                // yet — say so instead of leaving a bare title.
+                if (a.teamWinners.isEmpty &&
+                    a.individualWinners.isEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text('Not awarded yet',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: glass.textSecondary)),
+                ],
+                if (a.individualWinners.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(a.individualWinners.join(', '),
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: glass.textSecondary)),
+                ],
+                if (a.teamWinners.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      // Each winner is a chip through to the team.
+                      for (final w in a.teamWinners)
+                        TapTarget(
+                          onTap: w.team.id != 0
+                              ? () =>
+                                  _openTeam(teamId: w.team.id)
+                              : null,
+                          semanticLabel: 'Team ${w.team.name}',
+                          child: GlassChip(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            child: Text(
+                              w.team.name,
+                              style: theme.textTheme.labelMedium
+                                  ?.copyWith(
+                                color: glass.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                if (a.qualifications.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final q in a.qualifications)
+                        GlassChip(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          child: Text(
+                            'QUALIFIES: ${q.toUpperCase()}',
+                            style: theme.textTheme.labelSmall
+                                ?.copyWith(
+                              color: glass.textSecondary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -151,13 +151,15 @@ class _FakeApi extends VexApiService {
 
   @override
   Future<List<Award>> getEventAwards(int eventId) async => [
-        Award(
-          id: 1,
-          event: IdInfo(id: _event.id, name: _event.name),
-          title: 'Excellence Award - High School (VRC/VEXU/VAIRC)',
-          qualifications: const ['World Championship', 'State Championship'],
-          teamWinners: [TeamAwardWinner(team: _ref(3))],
-        ),
+        // Several, so the two-column awards board has something to split.
+        for (var i = 1; i <= 5; i++)
+          Award(
+            id: i,
+            event: IdInfo(id: _event.id, name: _event.name),
+            title: 'Excellence Award - High School (VRC/VEXU/VAIRC)',
+            qualifications: const ['World Championship', 'State Championship'],
+            teamWinners: [TeamAwardWinner(team: _ref(i + 2))],
+          ),
       ];
 
   @override
@@ -266,7 +268,9 @@ void main() {
     'forecast',
     'picks',
   ];
-  for (final width in [320.0, 1440.0]) {
+  // 1210: the owner's laptop window; 1900: wide enough for the two-up
+  // matches and the three-column team list.
+  for (final width in [320.0, 1210.0, 1440.0, 1900.0]) {
     for (final tab in tabs) {
       testWidgets('event page, $tab tab, fits at ${width.toInt()} px',
           (tester) async {
