@@ -174,8 +174,10 @@ class _GlassContainerState extends State<GlassContainer> {
   Widget _buildFlat(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
     final hovered = _hovered && widget.onTap != null;
+    // A highlighted row (your own team on a board) keeps a 6% wash — the
+    // board's own-row tint in DESIGN.md, and the pair contrast_test checks.
     final base = widget.tint != null
-        ? widget.tint!.withValues(alpha: 0.12)
+        ? widget.tint!.withValues(alpha: 0.06)
         : widget.emphasized
             ? primary.withValues(alpha: 0.06)
             : primary.withValues(alpha: 0);

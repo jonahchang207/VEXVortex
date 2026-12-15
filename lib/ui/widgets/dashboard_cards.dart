@@ -63,7 +63,7 @@ class LiveNowCard extends ConsumerWidget {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     final async = ref.watch(liveEventsProvider);
-    final today = (async.value ?? const <LiveEventSummary>[])
+    final today = (async.valueOrNull ?? const <LiveEventSummary>[])
         .where((e) => e.event.isToday)
         .toList();
     // "Live" means matches still to play — the same test the island uses,
@@ -202,12 +202,12 @@ class SeasonLeadersCard extends ConsumerWidget {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     final board = ref.watch(trueSkillLeaderboardProvider);
-    final top = (board.value?.standings ?? const <TrueSkillStanding>[])
+    final top = (board.valueOrNull?.standings ?? const <TrueSkillStanding>[])
         .take(count)
         .toList();
     final names = ref
             .watch(teamNamesProvider(teamNamesKey(top.map((s) => s.teamId))))
-            .value ??
+            .valueOrNull ??
         const <int, String>{};
     return GlassContainer(
       child: Column(
@@ -278,7 +278,7 @@ class ScorecardCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
-    final card = ref.watch(scorecardProvider).value;
+    final card = ref.watch(scorecardProvider).valueOrNull;
     if (card == null) return const SizedBox.shrink();
 
     Widget stat(String label, String value) => Expanded(

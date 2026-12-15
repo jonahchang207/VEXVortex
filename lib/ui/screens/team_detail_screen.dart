@@ -1,21 +1,25 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/award.dart';
 import '../../models/event.dart';
+import '../../models/ranking.dart';
 import '../../models/season.dart';
 import '../../models/skill.dart';
 import '../../models/team.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/data_providers.dart';
+import '../../providers/event_stats_providers.dart';
 import '../../providers/favorites_provider.dart';
+import '../../providers/leaderboard_providers.dart';
+import '../../services/event_stats.dart';
 import '../../services/team_outlook_service.dart';
 import '../layout/breakpoints.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import '../widgets/app_title.dart';
+import '../widgets/board_motion.dart';
 import '../widgets/common.dart';
 import '../widgets/competition_card.dart';
 import '../widgets/dot_mesh_background.dart';
@@ -25,8 +29,9 @@ import '../widgets/team_outlook_section.dart';
 import 'auth_screen.dart';
 
 /// Detail page for any team: identity card, a season selector, and
-/// everything the API has on that team for the chosen season — events,
-/// skills runs, and awards.
+/// everything the API has on that team for the chosen season — events (with
+/// the team's rank and record at each), skills runs (and its season best),
+/// awards, and the model's outlook.
 ///
 /// Reachable from anywhere a team appears: pass a full [team] when you have
 /// one (search results, event team lists), or just a [teamId] / [teamNumber]
@@ -50,13 +55,18 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
   late final TabController _tabs = TabController(length: 4, vsync: this);
 
   Team? _team;
-  String? _loadError;
+  Object? _loadError;
   Season? _selected;
   int? _loadedSeasonId;
   Future<List<VexEvent>>? _eventsFuture;
   Future<List<SkillRun>>? _skillsFuture;
   Future<List<Award>>? _awardsFuture;
   Future<TeamOutlook>? _outlookFuture;
+
+  /// The next event's forecast for this team and its latest event's
+  /// OPR/CCWM — built when the Outlook tab first needs them.
+  Future<TeamForecastView?>? _nextForecastFuture;
+  Future<TeamEventAdvanced?>? _lastEventFuture;
 
   @override
   void initState() {
@@ -66,6 +76,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
   }
 
   Future<void> _hydrate() async {
+    if (_loadError != null) setState(() => _loadError = null);
     final api = ref.read(vexApiProvider);
     try {
       final team = widget.teamId != null
@@ -78,7 +89,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
         setState(() => _team = team);
       }
     } catch (e) {
-      if (mounted) setState(() => _loadError = '$e');
+      if (mounted) setState(() => _loadError = e);
     }
   }
 
@@ -109,6 +120,8 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     _eventsFuture = api.getTeamEvents(id, seasonId: season.id);
     _skillsFuture = api.getTeamSkills(id, seasonId: season.id);
     _awardsFuture = api.getTeamAwards(id, seasonId: season.id);
+    _nextForecastFuture = null;
+    _lastEventFuture = null;
     final db = ref.read(supabaseServiceProvider);
     _outlookFuture = _eventsFuture!.then((events) => loadTeamOutlook(
           db: db,
@@ -124,12 +137,10 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
     final team = _team;
     if (team == null) {
       // Hydrating from an id/number: keep the page furniture up while the
-      // one team fetch lands (or fails).
+      // one team fetch lands (or fails, with a retry).
       return DotMeshBackground(
         child: Scaffold(
           appBar: AppBar(
@@ -137,16 +148,19 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
             title: Text(widget.teamNumber ?? 'Team'),
           ),
           body: _loadError != null
-              ? EmptyState(
-                  icon: Icons.wifi_off_rounded,
-                  message: 'Couldn\'t load this team.\n$_loadError',
+              ? ErrorState(
+                  error: _loadError,
+                  message: _loadError == 'Team not found.'
+                      ? "This team wasn't found."
+                      : "Couldn't load this team.",
+                  onRetry: _hydrate,
                 )
               : const SkeletonList(count: 4, cards: true),
         ),
       );
     }
     final seasonsAsync = ref.watch(teamSeasonsProvider(team.id));
-    final seasons = seasonsAsync.value ?? const <Season>[];
+    final seasons = seasonsAsync.valueOrNull ?? const <Season>[];
 
     final selected =
         _selected ?? (seasons.isEmpty ? null : _defaultSeason(seasons));
@@ -186,92 +200,16 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
         body: SafeArea(
           bottom: false,
           child: webSelectable(LayoutBuilder(builder: (context, box) {
-            final header = Hero(
-                  tag: 'team-${team.id}',
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: GlassContainer(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          IconChip(
-                            icon: Icons.precision_manufacturing_rounded,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              team.teamName ?? team.number,
-                              style: theme.textTheme.titleMedium,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (team.organization != null &&
-                          team.organization!.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          team.organization!,
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(color: glass.textSecondary),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                      if (team.location.display.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          team.location.display,
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: glass.textSecondary),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          if (team.grade != null)
-                            GlassChip(
-                              child: Text(team.grade!,
-                                  style: theme.textTheme.labelSmall),
-                            ),
-                          if (team.robotName != null &&
-                              team.robotName!.isNotEmpty)
-                            GlassChip(
-                              child: ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 240),
-                                child: Text(
-                                  'Robot: ${team.robotName!}',
-                                  style: theme.textTheme.labelSmall,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                    ),
-                  ),
-                );
+            final desktop = box.maxWidth >= 980;
+            final header = _header(team, strip: !desktop);
             final view = selected == null
                     ? (seasonsAsync.isLoading
                         ? const SkeletonList(count: 5, cards: true)
-                        : const EmptyState(
-                            icon: Icons.wifi_off_rounded,
-                            message:
-                                'Couldn\'t load the season list. Check your '
-                                'connection and try again.',
+                        : ErrorState(
+                            error: seasonsAsync.error,
+                            message: "Couldn't load the season list.",
+                            onRetry: () =>
+                                ref.invalidate(teamSeasonsProvider(team.id)),
                           ))
                     : TabBarView(
                         controller: _tabs,
@@ -284,7 +222,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                       );
             // Desktop (a wide page or pane): identity, seasons and sections
             // in a sidebar, the section itself beside it.
-            if (box.maxWidth >= 980) {
+            if (desktop) {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -318,35 +256,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                 _seasonPicker(seasonsAsync, seasons, selected),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: GlassContainer(
-                  padding: const EdgeInsets.all(4),
-                  bevel: 12,
-                  child: TabBar(
-                    controller: _tabs,
-                    dividerHeight: 0,
-                    // Same as the event page: labels keep their full width
-                    // and scroll on a phone instead of clipping ("AWARD").
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    indicator: ShapeDecoration(
-                      color:
-                          theme.colorScheme.primary.withValues(alpha: 0.16),
-                      shape: const RoundedRectangleBorder(
-                          borderRadius: VortexShapes.chip),
-                    ),
-                    indicatorSize: TabBarIndicatorSize.tab,
-                    labelColor: theme.colorScheme.primary,
-                    unselectedLabelColor: glass.textSecondary,
-                    labelStyle: theme.textTheme.labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                    tabs: const [
-                      Tab(text: 'Events', height: 38),
-                      Tab(text: 'Skills', height: 38),
-                      Tab(text: 'Awards', height: 38),
-                      Tab(text: 'Outlook', height: 38),
-                    ],
-                  ),
-                ),
+                  child: _tabBar(),
                 ),
                 Expanded(child: view),
               ],
@@ -354,6 +264,176 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           })),
         ),
       ),
+      ),
+    );
+  }
+
+  // Hero pair with the search card; no flight under Reduce Motion.
+  Widget _header(Team team, {required bool strip}) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return HeroMode(
+      enabled: !MediaQuery.of(context).disableAnimations,
+      child: Hero(
+        tag: 'team-${team.id}',
+        child: Material(
+          type: MaterialType.transparency,
+          child: GlassContainer(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const IconChip(icon: Icons.precision_manufacturing_rounded),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        team.teamName ?? team.number,
+                        style: theme.textTheme.titleMedium,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                if (team.organization != null &&
+                    team.organization!.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    team.organization!,
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: glass.textSecondary),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+                if (team.location.display.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    team.location.display,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: glass.textSecondary),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (team.grade != null)
+                      GlassChip(
+                        child: Text(team.grade!.toUpperCase(),
+                            style: theme.textTheme.labelSmall),
+                      ),
+                    if (team.robotName != null && team.robotName!.isNotEmpty)
+                      GlassChip(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 240),
+                          child: Text(
+                            'ROBOT: ${team.robotName!.toUpperCase()}',
+                            style: theme.textTheme.labelSmall,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                // Phone: the season in four numbers (the desktop sidebar
+                // has its own glance panel).
+                if (strip) _statStrip(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// TrueSkill · rank of N · percentile · form, from the Outlook loader.
+  Widget _statStrip() {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return FutureBuilder<TeamOutlook>(
+      future: _outlookFuture,
+      builder: (context, snap) {
+        final o = snap.data;
+        if (o == null || o.rating == null) return const SizedBox.shrink();
+        final pct = o.percentile;
+        final delta = o.formDelta;
+        Widget cell(String value, String label) => Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: BoardStat(value,
+                        style: theme.textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w700)),
+                  ),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(label,
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: glass.textSecondary)),
+                  ),
+                ],
+              ),
+            );
+        return Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _tabs.animateTo(3),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                cell(o.rating!.conservative.toStringAsFixed(1), 'TRUESKILL'),
+                if (o.rank != null)
+                  cell('#${o.rank}', 'OF ${o.ratedTeams}'),
+                if (pct != null)
+                  cell('${((1 - pct) * 100).ceil().clamp(1, 100)}%', 'TOP'),
+                if (delta != null)
+                  cell(
+                      '${delta >= 0 ? '+' : '−'}${delta.abs().toStringAsFixed(1)}',
+                      'FORM'),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _tabBar() {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return GlassContainer(
+      padding: const EdgeInsets.all(4),
+      bevel: 12,
+      child: TabBar(
+        controller: _tabs,
+        dividerHeight: 0,
+        // Same as the event page: labels keep their full width and scroll
+        // on a phone instead of clipping ("AWARD").
+        isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        indicator: ShapeDecoration(
+          color: theme.colorScheme.primary.withValues(alpha: 0.16),
+          shape: const RoundedRectangleBorder(borderRadius: VortexShapes.chip),
+        ),
+        indicatorSize: TabBarIndicatorSize.tab,
+        labelColor: theme.colorScheme.primary,
+        unselectedLabelColor: glass.textSecondary,
+        labelStyle:
+            theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+        // 44 px: a full thumb target per tab.
+        tabs: [for (final (label, _) in _tabMeta) Tab(text: label, height: 44)],
       ),
     );
   }
@@ -378,40 +458,47 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
             for (final (i, (label, icon)) in _tabMeta.indexed)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 1),
-                child: Material(
-                  color: _tabs.index == i
-                      ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                      : Colors.transparent,
-                  shape: const RoundedRectangleBorder(
-                      borderRadius: VortexShapes.chip),
-                  child: InkWell(
-                    customBorder: const RoundedRectangleBorder(
+                child: Semantics(
+                  button: true,
+                  selected: _tabs.index == i,
+                  child: Material(
+                    color: _tabs.index == i
+                        ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                        : Colors.transparent,
+                    shape: const RoundedRectangleBorder(
                         borderRadius: VortexShapes.chip),
-                    onTap: () => _tabs.animateTo(i),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 11),
-                      child: Row(
-                        children: [
-                          Icon(icon,
-                              size: 19,
-                              color: _tabs.index == i
-                                  ? theme.colorScheme.primary
-                                  : glass.textSecondary),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(label,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: _tabs.index == i
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
+                    child: InkWell(
+                      customBorder: const RoundedRectangleBorder(
+                          borderRadius: VortexShapes.chip),
+                      onTap: () => _tabs.animateTo(i),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          child: Row(
+                            children: [
+                              Icon(icon,
+                                  size: 19,
                                   color: _tabs.index == i
-                                      ? VortexColors.onTint(
-                                          context, theme.colorScheme.primary)
-                                      : null,
-                                )),
+                                      ? theme.colorScheme.primary
+                                      : glass.textSecondary),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(label.toUpperCase(),
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      fontWeight: _tabs.index == i
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                      color: _tabs.index == i
+                                          ? VortexColors.onTint(context,
+                                              theme.colorScheme.primary)
+                                          : glass.textPrimary,
+                                    )),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -439,14 +526,16 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                 children: [
                   Icon(icon, size: 17, color: glass.textSecondary),
                   const SizedBox(width: 10),
+                  Text(label,
+                      style: theme.textTheme.labelMedium
+                          ?.copyWith(color: glass.textSecondary)),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: Text(label,
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: glass.textSecondary)),
+                    child: BoardStat(value,
+                        textAlign: TextAlign.end,
+                        style: theme.textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w700)),
                   ),
-                  Text(value,
-                      style: theme.textTheme.bodyMedium
-                          ?.copyWith(fontWeight: FontWeight.w700)),
                 ],
               ),
             );
@@ -457,29 +546,31 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('${_loadedSeason?.shortName ?? 'Season'} at a glance',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w800)),
+              Text(
+                  '${(_loadedSeason?.shortName ?? 'Season').toUpperCase()} '
+                  'AT A GLANCE',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                      letterSpacing: 1.8, color: glass.textSecondary)),
               const SizedBox(height: 6),
-              row(Icons.insights_rounded, 'TrueSkill',
+              row(Icons.insights_rounded, 'TRUESKILL',
                   o.rating!.conservative.toStringAsFixed(1)),
               if (o.rank != null)
-                row(Icons.leaderboard_rounded, 'Rank',
-                    '#${o.rank} of ${o.ratedTeams}'),
+                row(Icons.leaderboard_rounded, 'RANK',
+                    '#${o.rank} OF ${o.ratedTeams}'),
               if (pct != null)
-                row(Icons.percent_rounded, 'Percentile',
-                    'top ${((1 - pct) * 100).ceil().clamp(1, 100)}%'),
-              row(Icons.sports_esports_rounded, 'Qual matches', '${o.played}'),
+                row(Icons.percent_rounded, 'PERCENTILE',
+                    'TOP ${((1 - pct) * 100).ceil().clamp(1, 100)}%'),
+              row(Icons.sports_esports_rounded, 'QUAL MATCHES', '${o.played}'),
               if (delta != null)
                 row(
                     delta >= 0
                         ? Icons.trending_up_rounded
                         : Icons.trending_down_rounded,
-                    'Form this season',
+                    'FORM THIS SEASON',
                     '${delta >= 0 ? '+' : '−'}${delta.abs().toStringAsFixed(1)}'),
               if (o.next?.projectedRank != null)
-                row(Icons.flag_rounded, 'Projected next',
-                    '#${o.next!.projectedRank} of ${o.next!.fieldSize}'),
+                row(Icons.flag_rounded, 'PROJECTED NEXT',
+                    '#${o.next!.projectedRank} OF ${o.next!.fieldSize}'),
             ],
           ),
         );
@@ -496,9 +587,9 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Seasons',
-              style: theme.textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w800)),
+          Text('SEASONS',
+              style: theme.textTheme.labelLarge
+                  ?.copyWith(letterSpacing: 1.8, color: glass.textSecondary)),
           const SizedBox(height: 10),
           Wrap(
             spacing: 6,
@@ -510,6 +601,8 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                     _selected = season;
                     _loadSeason(season);
                   }),
+                  semanticLabel: '${season.shortName} season',
+                  selected: season.id == selected?.id,
                   child: GlassChip(
                     color: season.id == selected?.id
                         ? theme.colorScheme.primary
@@ -517,11 +610,11 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                     padding: const EdgeInsets.symmetric(
                         horizontal: 10, vertical: 6),
                     child: Text(
-                      season.shortName,
+                      season.shortName.toUpperCase(),
                       style: theme.textTheme.labelSmall?.copyWith(
                         fontWeight: season.id == selected?.id
                             ? FontWeight.w800
-                            : FontWeight.w500,
+                            : FontWeight.w600,
                         color: season.id == selected?.id
                             ? null
                             : glass.textSecondary,
@@ -546,7 +639,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     if (seasons.isEmpty) return const SizedBox(height: 8);
 
     return SizedBox(
-      height: 52,
+      height: 60,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -560,6 +653,8 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
               _selected = season;
               _loadSeason(season);
             }),
+            semanticLabel: '${season.shortName} season',
+            selected: isSelected,
             child: DecoratedBox(
               decoration: ShapeDecoration(
                 color: isSelected ? glass.fillStrong : glass.fill,
@@ -575,13 +670,13 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
               ),
               child: Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      season.shortName,
+                      season.shortName.toUpperCase(),
                       style: theme.textTheme.labelSmall?.copyWith(
                         letterSpacing: 1.2,
                         color: isSelected
@@ -592,10 +687,8 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                     if (season.yearsLabel != null)
                       Text(
                         season.yearsLabel!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontSize: 10,
-                          color: glass.textSecondary,
-                        ),
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: glass.textSecondary),
                       ),
                   ],
                 ),
@@ -626,16 +719,47 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                 'matches.',
           );
         }
+        final team = _team!;
+        // The next event's forecast, as the event page would compute it.
+        final next = outlook.next?.event;
+        if (next != null) {
+          _nextForecastFuture ??= loadTeamEventForecast(
+            api: next.isToday
+                ? ref.read(liveVexApiProvider)
+                : ref.read(vexApiProvider),
+            db: ref.read(supabaseServiceProvider),
+            params: ref.read(engineParamsProvider),
+            net: ref.read(learnedNetProvider),
+            event: next,
+            teamId: team.id,
+          );
+        }
+        // The latest finished event on the form line: its OPR/DPR/CCWM.
+        final last = outlook.form.reversed
+            .map((p) => p.event)
+            .where((e) => e.isPast)
+            .firstOrNull;
+        if (last != null) {
+          _lastEventFuture ??=
+              ref.read(teamEventAdvancedProvider((team.id, last.id)).future);
+        }
         return TeamOutlookSection(
           outlook: outlook,
           seasonName: _loadedSeason?.shortName ?? 'Season',
           onOpenEvent: (e) => AppNav.openEvent(context, event: e),
+          nextForecast: next == null ? null : _nextForecastFuture,
+          lastEventStats: last == null ? null : _lastEventFuture,
+          lastEvent: last,
         );
       },
     );
   }
 
   Widget _eventsTab() {
+    final team = _team!;
+    final byEvent = rankingsByEvent(
+        ref.watch(teamRankingsProvider(team.id)).valueOrNull ??
+            const <Ranking>[]);
     return FutureBuilder<List<VexEvent>>(
       future: _eventsFuture,
       builder: (context, snap) {
@@ -657,26 +781,49 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
         }
         final ahead = events.where((e) => e.timePhase != 2).toList();
         final played = events.where((e) => e.timePhase == 2).toList();
-        Widget card(VexEvent e) => CompetitionCard(
-              event: e,
-              heroTag: 'event-${e.id}',
-              onTap: () => AppNav.openEvent(context, event: e),
-            );
-        // Each group is one board of rows, in time order.
-        return LayoutBuilder(builder: (context, constraints) {
-          List<Widget> group(String title, List<VexEvent> list) => [
-                // Headers only when there are two groups to tell apart.
-                if (ahead.isNotEmpty && played.isNotEmpty) SectionHeader(title),
-                GroupedColumn(children: [for (final e in list) card(e)]),
-              ];
-          return ListView(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+        Widget row(VexEvent e) {
+          void open() => AppNav.openEvent(context, event: e);
+          final r = byEvent[e.id];
+          final card = CompetitionCard(
+            event: e,
+            heroTag: 'event-${e.id}',
+            onTap: open,
+          );
+          if (r == null) return card;
+          // The team's line at that event, under the event's own row.
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (ahead.isNotEmpty) ...group('Upcoming', ahead),
-              if (played.isNotEmpty) ...group('Completed', played),
+              card,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: open,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(76, 0, 16, 10),
+                  child: _EventResultLine(r),
+                ),
+              ),
             ],
           );
-        }).animate().fadeIn(duration: 200.ms);
+        }
+
+        // Each group is one board of rows, in time order.
+        List<Widget> group(String title, List<VexEvent> list) => [
+              // Headers only when there are two groups to tell apart.
+              if (ahead.isNotEmpty && played.isNotEmpty) SectionHeader(title),
+              GroupedColumn(children: [for (final e in list) row(e)]),
+            ];
+        final ranked = played.where((e) => byEvent[e.id] != null).length;
+        return ListView(
+          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+          children: [
+            if (ahead.isNotEmpty) ...group('Upcoming', ahead),
+            if (played.isNotEmpty) ...group('Completed', played),
+            if (ranked > 0)
+              _Note('Rank and record are the team\'s qualification standing '
+                  'at each event.'),
+          ],
+        );
       },
     );
   }
@@ -707,63 +854,123 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
             message: 'No skills runs for this team in the selected season.',
           );
         }
-        final list = ListView.builder(
+        final best = SeasonBestSkills.of(runs);
+        return ListView.builder(
           padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-          itemCount: runs.length,
-          itemBuilder: grouped(runs.length, (context, i) {
-            final run = runs[i];
-            return GlassContainer(
-              onTap: run.event.id != 0
-                  ? () => _openEvent(run.event.id)
-                  : null,
-              margin: const EdgeInsets.only(bottom: 8),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              bevel: 10,
-              child: Row(
+          itemCount: runs.length + 1,
+          itemBuilder: (context, i) {
+            if (i == 0) {
+              return best == null
+                  ? const SizedBox.shrink()
+                  : _seasonBest(best);
+            }
+            final j = i - 1;
+            final run = runs[j];
+            return GroupedRow(
+              index: j,
+              count: runs.length,
+              child: GlassContainer(
+                onTap: run.event.id != 0
+                    ? () => _openEvent(run.event.id)
+                    : null,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                bevel: 10,
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 52,
+                      child: Text(
+                        '${run.score}',
+                        style: theme.textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            run.event.name.isEmpty ? '—' : run.event.name,
+                            style: theme.textTheme.bodyMedium,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            'RANK #${run.rank} · ${run.attempts} '
+                            'ATTEMPT${run.attempts == 1 ? '' : 'S'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelMedium
+                                ?.copyWith(color: glass.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GlassChip(
+                      child: Text(
+                        run.typeLabel.toUpperCase(),
+                        style: theme.textTheme.labelSmall,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// The season's best combined score: best driver + best programming at
+  /// one event, and that event.
+  Widget _seasonBest(SeasonBestSkills best) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: GlassContainer(
+        emphasized: true,
+        onTap: best.event.id != 0 ? () => _openEvent(best.event.id) : null,
+        child: Row(
+          children: [
+            BoardStat('${best.combined}',
+                style: theme.textTheme.headlineMedium
+                    ?.copyWith(fontWeight: FontWeight.w800)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 52,
-                    child: Text(
-                      '${run.score}',
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          run.event.name.isEmpty ? '—' : run.event.name,
-                          style: theme.textTheme.bodyMedium,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        Text(
-                          '${run.typeLabel} · rank ${run.rank} · '
-                          '${run.attempts} attempt${run.attempts == 1 ? '' : 's'}',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: glass.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  GlassChip(
-                    child: Text(
-                      run.typeLabel.toUpperCase(),
+                  Text('SEASON BEST COMBINED',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelSmall
-                          ?.copyWith(fontSize: 9, letterSpacing: 1),
-                    ),
+                          ?.copyWith(color: glass.textSecondary)),
+                  Text('DRIVER ${best.driver} + AUTON ${best.programming}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge
+                          ?.copyWith(color: glass.textPrimary)),
+                  const SizedBox(height: 2),
+                  Text(
+                    best.event.name.isEmpty
+                        ? 'at one event'
+                        : 'at ${best.event.name}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: glass.textSecondary),
                   ),
                 ],
               ),
-            );
-          }),
-        );
-        return list.animate().fadeIn(duration: 200.ms);
-      },
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -800,10 +1007,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
               bevel: 10,
               child: Row(
                 children: [
-                  IconChip(
-                    icon: Icons.emoji_events_rounded,
-                    color: VortexColors.warmOrange,
-                  ),
+                  const IconChip(icon: Icons.emoji_events_rounded),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -829,11 +1033,9 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 3),
                                   child: Text(
-                                    'Qualifies: $q',
+                                    'QUALIFIES: ${q.toUpperCase()}',
                                     style: theme.textTheme.labelSmall
                                         ?.copyWith(
-                                      fontSize: 9,
-                                      letterSpacing: 0.6,
                                       color: glass.textSecondary,
                                     ),
                                   ),
@@ -850,6 +1052,58 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           }),
         );
       },
+    );
+  }
+}
+
+/// "RANKED #4 · 8-2-0 · 16 WP · HIGH 112" — the team's qualification line at
+/// one event, in the board's condensed voice.
+class _EventResultLine extends StatelessWidget {
+  final Ranking ranking;
+  const _EventResultLine(this.ranking);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final style =
+        theme.textTheme.labelMedium?.copyWith(color: glass.textSecondary);
+    final r = ranking;
+    final rest = [
+      r.record,
+      '${r.wp} WP',
+      if (r.highScore != null) 'HIGH ${r.highScore}',
+      if (r.averagePoints != null) 'AVG ${r.averagePoints!.toStringAsFixed(1)}',
+    ].join(' · ');
+    return Text.rich(
+      TextSpan(children: [
+        const TextSpan(text: 'RANKED '),
+        TextSpan(
+            text: r.rank > 0 ? '#${r.rank}' : '—',
+            style: TextStyle(
+                color: glass.textPrimary, fontWeight: FontWeight.w800)),
+        TextSpan(text: ' · $rest'),
+      ]),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+}
+
+class _Note extends StatelessWidget {
+  final String text;
+  const _Note(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+      child: Text(text,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: GlassPalette.of(context).textSecondary)),
     );
   }
 }

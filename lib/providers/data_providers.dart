@@ -12,50 +12,69 @@ import '../utils/trueskill.dart';
 import 'app_providers.dart';
 import 'settings_provider.dart';
 
-/// Every V5RC season, newest first — synced from the VEX API and written
-/// through to the Supabase `seasons` table (with concatenated display names).
+/// Seasons newest first: by starting year, then by id. The API and the mirror
+/// both return them in no promised order, so every "pick a season" decision
+/// sorts first.
+List<Season> newestSeasonFirst(Iterable<Season> seasons) => [...seasons]
+  ..sort((a, b) {
+    final ay = a.yearsStart ?? a.start?.year ?? 0;
+    final by = b.yearsStart ?? b.start?.year ?? 0;
+    if (ay != by) return by.compareTo(ay);
+    return b.id.compareTo(a.id);
+  });
+
+/// Start-time order for event lists: earliest first, undated events last.
+/// A total order (equal starts and two undated events fall back to id), so a
+/// sort never depends on the input order.
+int compareEventStart(VexEvent a, VexEvent b) {
+  final at = a.start, bt = b.start;
+  if (at == null || bt == null) {
+    if (at == null && bt == null) return a.id.compareTo(b.id);
+    return at == null ? 1 : -1;
+  }
+  final c = at.compareTo(bt);
+  return c != 0 ? c : a.id.compareTo(b.id);
+}
+
+/// Every V5RC season, newest first — synced from the VEX API (the Supabase
+/// cache serves it when the API is down). A genuine failure is an error, not
+/// an empty list: an empty list would be cached for the whole session.
 final seasonsProvider = FutureProvider<List<Season>>((ref) async {
   final api = ref.watch(vexApiProvider);
   final sync = ref.watch(dataSyncProvider);
-  try {
-    final result = await sync.fetchWithFallback<List<Season>>(
-      cacheKey: 'seasons:v5rc:all',
-      remote: () => api.getSeasons(programId: AppConstants.v5rcProgramId),
-      encode: (seasons) => encodeList(seasons, (s) => s.toJson()),
-      decode: (json) => decodeList(json, Season.fromJson),
-      alsoWriteTyped: (seasons) =>
-          ref.read(supabaseServiceProvider).upsertSeasons(seasons),
-    );
-    final seasons = [...result.data]..sort((a, b) {
-        final ay = a.yearsStart ?? a.start?.year ?? 0;
-        final by = b.yearsStart ?? b.start?.year ?? 0;
-        if (ay != by) return by.compareTo(ay);
-        return b.id.compareTo(a.id);
-      });
-    return seasons;
-  } catch (_) {
-    return const [];
-  }
+  final result = await sync.fetchWithFallback<List<Season>>(
+    cacheKey: 'seasons:v5rc:all',
+    remote: () => api.getSeasons(programId: AppConstants.v5rcProgramId),
+    decode: (json) => decodeList(json, Season.fromJson),
+  );
+  return newestSeasonFirst(result.data);
 });
 
-/// Active V5RC season (first active season for the program).
+/// Active V5RC season: the newest one the API marks active (two can overlap
+/// in the summer). Null only when the program genuinely has none.
 final activeSeasonProvider = FutureProvider<Season?>((ref) async {
   final api = ref.watch(vexApiProvider);
   final sync = ref.watch(dataSyncProvider);
-  try {
-    final result = await sync.fetchWithFallback<List<Season>>(
-      cacheKey: 'seasons:active:v5rc',
-      remote: () => api.getActiveSeasons(programId: AppConstants.v5rcProgramId),
-      encode: (seasons) => encodeList(seasons, (s) => s.toJson()),
-      decode: (json) => decodeList(json, Season.fromJson),
-    );
-    return result.data.isEmpty ? null : result.data.first;
-  } catch (_) {
-    return null;
-  }
+  final result = await sync.fetchWithFallback<List<Season>>(
+    cacheKey: 'seasons:active:v5rc',
+    remote: () => api.getActiveSeasons(programId: AppConstants.v5rcProgramId),
+    decode: (json) => decodeList(json, Season.fromJson),
+  );
+  final seasons = newestSeasonFirst(result.data);
+  return seasons.isEmpty ? null : seasons.first;
 });
 
-/// The user's team, resolved from the team number in Settings.
+/// The typed "no such team" answer, as opposed to a failed request.
+class _TeamNotFound implements Exception {
+  final String number;
+  const _TeamNotFound(this.number);
+
+  @override
+  String toString() => 'Team $number not found';
+}
+
+/// The user's team, resolved from the team number in Settings. Null for no
+/// number set or a number that doesn't exist; a failed request is an error.
 final myTeamProvider = FutureProvider<SyncResult<Team>?>((ref) async {
   final number = ref.watch(settingsProvider.select((s) => s.teamNumber));
   if (number.isEmpty) return null;
@@ -69,22 +88,18 @@ final myTeamProvider = FutureProvider<SyncResult<Team>?>((ref) async {
           number,
           programId: AppConstants.v5rcProgramId,
         );
-        if (team == null) {
-          throw Exception('Team $number not found');
-        }
+        if (team == null) throw _TeamNotFound(number);
         return team;
       },
-      encode: (t) => t.toJson(),
       decode: Team.fromJson,
-      alsoWriteTyped: (t) =>
-          ref.read(supabaseServiceProvider).upsertTeams([t]),
     );
-  } catch (_) {
+  } on _TeamNotFound {
     return null;
   }
 });
 
-/// All events the team is registered for in the active season.
+/// All events the team is registered for in the active season. Null when no
+/// team is set; a failed request is an error.
 final myEventsProvider =
     FutureProvider<SyncResult<List<VexEvent>>?>((ref) async {
   final teamResult = await ref.watch(myTeamProvider.future);
@@ -94,18 +109,11 @@ final myEventsProvider =
 
   final api = ref.watch(vexApiProvider);
   final sync = ref.watch(dataSyncProvider);
-  try {
-    return await sync.fetchWithFallback<List<VexEvent>>(
-      cacheKey: 'team:${team.id}:events:${season?.id ?? 'all'}',
-      remote: () => api.getTeamEvents(team.id, seasonId: season?.id),
-      encode: (events) => encodeList(events, (e) => e.toJson()),
-      decode: (json) => decodeList(json, VexEvent.fromJson),
-      alsoWriteTyped: (events) =>
-          ref.read(supabaseServiceProvider).upsertEvents(events),
-    );
-  } catch (_) {
-    return null;
-  }
+  return sync.fetchWithFallback<List<VexEvent>>(
+    cacheKey: 'team:${team.id}:events:${season?.id ?? 'all'}',
+    remote: () => api.getTeamEvents(team.id, seasonId: season?.id),
+    decode: (json) => decodeList(json, VexEvent.fromJson),
+  );
 });
 
 /// The next competition: today's event if one is running, otherwise the
@@ -127,62 +135,62 @@ final nextEventProvider = Provider<AsyncValue<VexEvent?>>((ref) {
 
 /// In-memory event index for intelligent search: every V5RC event from the
 /// newest few seasons (current + the previous ones). Loaded lazily the first
-/// time a search runs, cached for the session, and written through to the
-/// Supabase events mirror so fuzzy search works offline next launch.
+/// time a search runs and cached for the session, so fuzzy search works from
+/// the Supabase mirror even when the API is down.
+///
+/// One season failing leaves the others in the index; every season failing is
+/// an error, not an empty index cached for the session.
 final eventIndexProvider = FutureProvider<List<VexEvent>>((ref) async {
   final seasons = await ref.watch(seasonsProvider.future);
   final api = ref.watch(vexApiProvider);
   final sync = ref.watch(dataSyncProvider);
   final all = <int, VexEvent>{};
+  Object? lastError;
+  StackTrace? lastStack;
+  var failed = 0;
   // Newest 3 seasons ≈ current + last year (+ the just-announced one during
   // the summer overlap).
-  for (final season in seasons.take(3)) {
+  final recent = seasons.take(3).toList();
+  for (final season in recent) {
     try {
       final result = await sync.fetchWithFallback<List<VexEvent>>(
         cacheKey: 'events:index:${season.id}',
         remote: () => api.getSeasonEvents(season.id, maxPages: 20),
-        encode: (events) => encodeList(events, (e) => e.toJson()),
         decode: (json) => decodeList(json, VexEvent.fromJson),
-        alsoWriteTyped: (events) =>
-            ref.read(supabaseServiceProvider).upsertEvents(events),
       );
       for (final e in result.data) {
         all[e.id] = e;
       }
-    } catch (e) {
+    } catch (e, st) {
+      failed++;
+      lastError = e;
+      lastStack = st;
       log.w('Event index load failed for season ${season.id}: $e');
     }
   }
+  if (recent.isNotEmpty && failed == recent.length) {
+    Error.throwWithStackTrace(lastError!, lastStack!);
+  }
   log.i('Event index ready: ${all.length} events across '
-      '${seasons.take(3).length} seasons');
+      '${recent.length} seasons');
   return all.values.toList(growable: false);
 });
 
 /// Upcoming Signature-class events for the active season (search idle state).
+/// Empty only when there is no active season or none are upcoming; a failed
+/// request is an error.
 final signatureEventsProvider = FutureProvider<List<VexEvent>>((ref) async {
   final season = await ref.watch(activeSeasonProvider.future);
   if (season == null) return const [];
   final api = ref.watch(vexApiProvider);
   final sync = ref.watch(dataSyncProvider);
-  try {
-    final result = await sync.fetchWithFallback<List<VexEvent>>(
-      cacheKey: 'events:signature:${season.id}',
-      remote: () => api.getSeasonEvents(season.id, level: 'Signature'),
-      encode: (events) => encodeList(events, (e) => e.toJson()),
-      decode: (json) => decodeList(json, VexEvent.fromJson),
-      alsoWriteTyped: (events) =>
-          ref.read(supabaseServiceProvider).upsertEvents(events),
-    );
-    final upcoming = result.data.where((e) => !e.isPast).toList()
-      ..sort((a, b) {
-        final at = a.start, bt = b.start;
-        if (at == null || bt == null) return at == null ? 1 : -1;
-        return at.compareTo(bt);
-      });
-    return upcoming;
-  } catch (_) {
-    return const [];
-  }
+  final result = await sync.fetchWithFallback<List<VexEvent>>(
+    cacheKey: 'events:signature:${season.id}',
+    remote: () => api.getSeasonEvents(season.id, level: 'Signature'),
+    decode: (json) => decodeList(json, VexEvent.fromJson),
+  );
+  return result.data.where((e) => !e.isPast).toList()
+    ..sort(compareEventStart);
 });
 
 /// Seasons a specific team actually competed in, newest first. Falls back to
@@ -201,29 +209,27 @@ final teamSeasonsProvider =
     // fall through to the full list
   }
   if (seasons.isEmpty) {
-    return ref.watch(seasonsProvider.future);
+    try {
+      return await ref.watch(seasonsProvider.future);
+    } catch (e) {
+      // The picker is secondary to the team page, which renders without it;
+      // seasonsProvider itself still reports the failure.
+      log.w('Season list unavailable for team $teamId: $e');
+      return const [];
+    }
   }
-  seasons = [...seasons]..sort((a, b) {
-      final ay = a.yearsStart ?? a.start?.year ?? 0;
-      final by = b.yearsStart ?? b.start?.year ?? 0;
-      if (ay != by) return by.compareTo(ay);
-      return b.id.compareTo(a.id);
-    });
+  seasons = newestSeasonFirst(seasons);
   return seasons;
 });
 
-/// The team's season ranking history (used on home / event detail).
+/// The team's season ranking history (used on home / event detail). Empty
+/// when no team is set; a failed request is an error.
 final myRankingsProvider =
     FutureProvider<List<Ranking>>((ref) async {
   final teamResult = await ref.watch(myTeamProvider.future);
   final team = teamResult?.data;
   if (team == null) return const [];
-  final api = ref.watch(vexApiProvider);
-  try {
-    return await api.getTeamRankings(team.id);
-  } catch (_) {
-    return const [];
-  }
+  return ref.watch(vexApiProvider).getTeamRankings(team.id);
 });
 
 /// The model's record at one event (server-side frozen pre-match picks).

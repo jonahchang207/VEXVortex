@@ -25,6 +25,10 @@ class SyncResult<T> {
 }
 
 /// Orchestrates "VEX API is the source of truth, Supabase is the cache".
+///
+/// Read-only on the cache: the Supabase cache tables accept writes from the
+/// MacServer's sync daemon only (anon/authenticated are SELECT-only), so a
+/// client write-through can never succeed. The cache is read as the fallback.
 class DataSyncService {
   final SupabaseService supabase;
 
@@ -45,26 +49,17 @@ class DataSyncService {
     }
   }
 
-  /// Try the API; write-through to cache on success; fall back to cache on
-  /// failure. [encode]/[decode] map T to/from the JSONB cache payload.
+  /// Try the API; fall back to the Supabase cache on failure. [decode] maps
+  /// the JSONB cache payload back to T.
   Future<SyncResult<T>> fetchWithFallback<T>({
     required String cacheKey,
     required Future<T> Function() remote,
-    required Map<String, dynamic> Function(T) encode,
     required T Function(Map<String, dynamic>) decode,
-    Duration? ttl,
-    Future<void> Function(T)? alsoWriteTyped,
   }) async {
     try {
       final data = await remote();
       _lastSync = DateTime.now();
       _setStatus(ConnectionStatus.live);
-      // Fire-and-forget cache writes: never block the UI on Supabase.
-      unawaited(supabase.cacheJson(cacheKey, encode(data),
-          ttl: ttl ?? const Duration(hours: 6)));
-      if (alsoWriteTyped != null) {
-        unawaited(Future(() => alsoWriteTyped(data)));
-      }
       return SyncResult(data, lastUpdated: _lastSync);
     } catch (e) {
       log.w('Remote fetch failed for $cacheKey, trying cache: $e');

@@ -118,10 +118,13 @@ class StatCell extends StatelessWidget {
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
+          // A column label: the board's condensed caps, not running text.
           if (caption != null)
             Text(
-              caption!,
-              style: theme.textTheme.bodySmall
+              caption!.toUpperCase(),
+              maxLines: 1,
+              overflow: TextOverflow.clip,
+              style: theme.textTheme.labelSmall
                   ?.copyWith(color: glass.textSecondary),
             ),
         ],
@@ -209,8 +212,10 @@ class SkillsStandingTile extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         'D ${standing.driverBest} · A ${standing.programmingBest}'
-                        ' · ${standing.driverAttempts + standing.programmingAttempts} runs',
-                        style: theme.textTheme.bodySmall
+                        ' · ${standing.driverAttempts + standing.programmingAttempts} RUNS',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium
                             ?.copyWith(color: glass.textSecondary),
                       ),
                     ],
@@ -281,14 +286,16 @@ class RankingTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
+    // The projection is steel: a forecast is neither live nor an alert, so
+    // direction is carried by the arrow and ink weight, not amber/red.
+    final up = projectedRank != null && projectedRank! < ranking.rank;
     final projection = projectedRank != null && projectedRank != ranking.rank
         ? (
-            projectedRank! < ranking.rank
-                ? '↑ proj #$projectedRank'
-                : '↓ proj #$projectedRank',
-            projectedRank! < ranking.rank
-                ? VortexColors.onTint(context, VortexColors.live)
-                : VortexColors.onTint(context, VortexColors.alertRed),
+            up ? '↑ PROJ #$projectedRank' : '↓ PROJ #$projectedRank',
+            theme.textTheme.labelSmall?.copyWith(
+              color: up ? glass.textPrimary : glass.textSecondary,
+              fontWeight: up ? FontWeight.w700 : FontWeight.w600,
+            ),
           )
         : null;
     return GlassContainer(
@@ -323,15 +330,14 @@ class RankingTile extends StatelessWidget {
                       : Text(
                           projection.$1,
                           textAlign: TextAlign.end,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            color: projection.$2,
-                          ),
+                          style: projection.$2,
                         ),
                 ),
               ],
             );
           }
+          final line = theme.textTheme.labelMedium
+              ?.copyWith(color: glass.textSecondary);
           return Row(
             children: [
               RankBadge(ranking.rank, highlighted: highlighted),
@@ -342,14 +348,23 @@ class RankingTile extends StatelessWidget {
                   children: [
                     name,
                     const SizedBox(height: 2),
-                    Text(
-                      '${ranking.record} · WP ${ranking.wp} · AP ${ranking.ap} · SP ${ranking.sp}',
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: glass.textSecondary),
+                    // One line at any width: a 320 px phone gets the record
+                    // and WP; AP/SP join when there is room for them.
+                    LayoutBuilder(
+                      builder: (context, box) => Text(
+                        box.maxWidth < 190
+                            ? '${ranking.record} · ${ranking.wp} WP'
+                            : '${ranking.record} · ${ranking.wp} WP · '
+                                '${ranking.ap} AP · ${ranking.sp} SP',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: line,
+                      ),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -358,20 +373,11 @@ class RankingTile extends StatelessWidget {
                     style: theme.textTheme.titleMedium
                         ?.copyWith(fontWeight: FontWeight.w700),
                   ),
-                  Text(
-                    'avg pts',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: glass.textSecondary),
-                  ),
+                  Text('AVG PTS',
+                      style: theme.textTheme.labelSmall
+                          ?.copyWith(color: glass.textSecondary)),
                   if (projection != null)
-                    Text(
-                      projection.$1,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: projection.$2,
-                      ),
-                    ),
+                    Text(projection.$1, style: projection.$2),
                 ],
               ),
             ],

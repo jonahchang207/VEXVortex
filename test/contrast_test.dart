@@ -139,6 +139,36 @@ void main() {
         });
       });
 
+      testWidgets('stat boards: sort lamp, lit values, own-team row, gauges',
+          (tester) async {
+        await _withContext(tester, brightness, (context) {
+          // The team's own row keeps a 6% amber wash over the panel.
+          final ownRow = _over(scheme.primary, 0.06, glass.fill);
+          for (final (surfaceName, surface) in [
+            ('card', glass.fill),
+            ('emphasised card', glass.fillStrong),
+            ('own-team row', ownRow),
+          ]) {
+            // Active sort header / phone sort label: the lamp's text grade.
+            expectContrast('$label active sort label on $surfaceName',
+                VortexColors.onTint(context, scheme.primary), surface, _text);
+            // LIVE NOW / LIVE (lit values) in raw primary at title size.
+            expectContrast('$label lit value on $surfaceName', scheme.primary,
+                surface, _text);
+            expectContrast('$label row ink on $surfaceName', glass.textPrimary,
+                surface, _text);
+            expectContrast('$label row secondary ink on $surfaceName',
+                glass.textSecondary, surface, _text);
+          }
+          // Flat steel gauges: the fill must read against the frame-rule
+          // track it grows along.
+          expectContrast('$label steel gauge on its track',
+              glass.textSecondary, glass.border, _graphical);
+          expectContrast('$label strong gauge on its track', glass.textPrimary,
+              glass.border, _graphical);
+        });
+      });
+
       test('IconChip: its glyph reads on every solid tint', () {
         for (final entry in {
           ..._semantics,

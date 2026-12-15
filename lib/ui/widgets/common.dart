@@ -53,13 +53,21 @@ class _WebSelectableState extends State<_WebSelectable> {
 
 /// Pointer + keyboard affordances for a bare tap target (chips, small
 /// controls) that isn't a [GlassContainer]: click cursor, Enter/Space
-/// activation, and a 2 px river-teal focus ring traced around [shape] when
+/// activation, and a 2 px amber focus ring traced around [shape] when
 /// reached by keyboard. Inert on touch — the child renders exactly as before.
+///
+/// [hitPadding] grows the touch area around the visual without moving the
+/// focus ring or changing how the child looks (a 30 px chip still takes a
+/// 44 px thumb). [semanticLabel] / [selected] describe it to screen readers
+/// as a button.
 class TapTarget extends StatefulWidget {
   final VoidCallback? onTap;
   final Widget child;
   final BorderRadius shape;
   final String? tooltip;
+  final EdgeInsets hitPadding;
+  final String? semanticLabel;
+  final bool? selected;
 
   const TapTarget({
     super.key,
@@ -67,6 +75,9 @@ class TapTarget extends StatefulWidget {
     required this.child,
     this.shape = VortexShapes.chip,
     this.tooltip,
+    this.hitPadding = EdgeInsets.zero,
+    this.semanticLabel,
+    this.selected,
   });
 
   @override
@@ -79,25 +90,9 @@ class _TapTargetState extends State<TapTarget> {
   @override
   Widget build(BuildContext context) {
     final onTap = widget.onTap;
-    Widget child = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: widget.child,
-    );
-    if (onTap == null) return child;
-    child = FocusableActionDetector(
-      mouseCursor: SystemMouseCursors.click,
-      shortcuts: kActivateShortcuts,
-      onShowFocusHighlight: (v) => setState(() => _focused = v),
-      actions: {
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) {
-            onTap();
-            return null;
-          },
-        ),
-      },
-      child: DecoratedBox(
+    Widget visual = widget.child;
+    if (onTap != null) {
+      visual = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: ShapeDecoration(
           shape: RoundedRectangleBorder(
@@ -111,8 +106,38 @@ class _TapTargetState extends State<TapTarget> {
                 : BorderSide.none,
           ),
         ),
+        child: visual,
+      );
+    }
+    Widget child = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: widget.hitPadding == EdgeInsets.zero
+          ? visual
+          : Padding(padding: widget.hitPadding, child: visual),
+    );
+    if (widget.semanticLabel != null || widget.selected != null) {
+      child = Semantics(
+        button: onTap != null,
+        selected: widget.selected,
+        label: widget.semanticLabel,
         child: child,
-      ),
+      );
+    }
+    if (onTap == null) return child;
+    child = FocusableActionDetector(
+      mouseCursor: SystemMouseCursors.click,
+      shortcuts: kActivateShortcuts,
+      onShowFocusHighlight: (v) => setState(() => _focused = v),
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            onTap();
+            return null;
+          },
+        ),
+      },
+      child: child,
     );
     final tip = widget.tooltip;
     return tip == null ? child : webTooltip(tip, child);
@@ -153,19 +178,15 @@ class SectionHeader extends StatelessWidget {
 }
 
 
-/// 38x38 solid-colour circular stone badge: the identity marker for a row
-/// or section header, shaped like everything else the river has rounded.
+/// 34x34 steel icon plate: the identity marker for a row or panel head.
+/// Plates are steel — only an alert keeps its hue, so [color] matters only
+/// when it is [VortexColors.alertRed]; leave it out otherwise.
 class IconChip extends StatelessWidget {
   final IconData icon;
-  final Color color;
+  final Color? color;
 
-  const IconChip({super.key, required this.icon, required this.color});
+  const IconChip({super.key, required this.icon, this.color});
 
-  /// The glyph colour that reads on a [fill]. A hardcoded white glyph is
-  /// fine on the deep river hues but fails on light fills like the
-  /// glacial-teal dark-mode primary — and callers pass `colorScheme.primary`
-  /// whenever an event has no level. Flutter already makes this call for its
-  /// own widgets, so use its threshold.
   /// Whichever ink — white or flap black — has the higher measured
   /// contrast on [fill]. (Flutter's brightness estimate calls the board's
   /// amber "dark" and puts white on it at 2.8:1.)
@@ -184,7 +205,7 @@ class IconChip extends StatelessWidget {
     // lamp colour, so callers passing primary would light every badge.)
     final glass = GlassPalette.of(context);
     final keep = color == VortexColors.alertRed;
-    final fill = keep ? color : glass.fillStrong;
+    final fill = keep ? VortexColors.alertRed : glass.fillStrong;
     return Container(
       width: 34,
       height: 34,
@@ -200,10 +221,9 @@ class IconChip extends StatelessWidget {
   }
 }
 
-/// One-shot "cascade in" entrance for a stack of cards: fade + rise,
-/// delayed by [index] (capped at 8 steps of 60ms), backed by flutter_animate
-/// (already a project dependency — no new one added). Honors Reduce Motion:
-/// under it, the widget just appears instantly with no offset.
+/// One-shot entrance for a panel when its page opens ([FlapDrop]): only on
+/// page open, never for scrolled-in content, and not at all under Reduce
+/// Motion. Don't use it on a grouped row (the board already drops its rows).
 extension StaggeredEntrance on Widget {
   /// The board's card entrance: a flap falling open on its top hinge,
   /// cascading by [index] (see [FlapDrop]).
@@ -285,81 +305,133 @@ class StaleDataBanner extends StatelessWidget {
   }
 }
 
-/// Centered hint for empty states (ported from the tracker's
-/// `EmptyStateView`): a soft icon circle, message below, wrapped in a card.
 /// A failed load — distinct from [EmptyState] on purpose. Several tabs used to
 /// show `snap.data ?? const []`, so a network error or an exception looked
 /// exactly like "no matches yet" and nobody (including us) could tell the two
-/// apart. This says something went wrong, keeps the reason visible for bug
-/// reports, and offers a retry.
-class ErrorState extends StatelessWidget {
+/// apart. This says what went wrong in plain words and offers a retry; the
+/// raw reason stays one tap away ("Details") for bug reports instead of an
+/// exception printed at the user.
+class ErrorState extends StatefulWidget {
   final Object? error;
   final VoidCallback onRetry;
-  final String message;
+
+  /// Overrides the sentence derived from [error].
+  final String? message;
 
   const ErrorState({
     super.key,
     required this.onRetry,
     this.error,
-    this.message = "Couldn't load this right now.",
+    this.message,
   });
+
+  /// A short human sentence for [error].
+  static String describe(Object? error) {
+    final text = '$error';
+    final lower = text.toLowerCase();
+    if (text.startsWith('FeedMiss')) {
+      return 'The server is still fetching this. Try again in a moment.';
+    }
+    if (text.startsWith('FeedUnreachable') ||
+        lower.contains('socket') ||
+        lower.contains('connection') ||
+        lower.contains('network') ||
+        lower.contains('timed out') ||
+        lower.contains('timeout') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('xmlhttprequest')) {
+      return "Couldn't reach the server. Check your connection and try again.";
+    }
+    if (lower.contains('not found') || lower.contains('404')) {
+      return "This wasn't found. It may have been removed.";
+    }
+    if (lower.contains('429') || lower.contains('rate limit')) {
+      return 'The data source is busy right now. Try again shortly.';
+    }
+    return "Couldn't load this right now.";
+  }
+
+  @override
+  State<ErrorState> createState() => _ErrorStateState();
+}
+
+class _ErrorStateState extends State<ErrorState> {
+  bool _details = false;
 
   @override
   Widget build(BuildContext context) {
     final glass = GlassPalette.of(context);
     final theme = Theme.of(context);
-    final detail = error == null ? null : '$error'.replaceAll('\n', ' ');
+    final error = widget.error;
+    final detail = error == null ? '' : '$error'.trim();
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: GlassContainer(
           padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: VortexColors.alertRed.withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: VortexColors.alertRed.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.cloud_off_rounded,
+                      size: 24,
+                      color:
+                          VortexColors.onTint(context, VortexColors.alertRed)),
                 ),
-                child: Icon(Icons.cloud_off_rounded,
-                    size: 24,
-                    color: VortexColors.onTint(context, VortexColors.alertRed)),
-              ),
-              const SizedBox(height: 12),
-              Text(message,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: glass.textSecondary)),
-              if (detail != null) ...[
-                const SizedBox(height: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 360),
-                  child: Text(
+                const SizedBox(height: 12),
+                Text(widget.message ?? ErrorState.describe(error),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: glass.textSecondary)),
+                const SizedBox(height: 16),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    // The steel plate: retrying is not a live action.
+                    OutlinedButton.icon(
+                      onPressed: widget.onRetry,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('TRY AGAIN'),
+                    ),
+                    if (detail.isNotEmpty)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                            foregroundColor: glass.textSecondary),
+                        onPressed: () => setState(() => _details = !_details),
+                        child: Text(_details ? 'HIDE DETAILS' : 'DETAILS'),
+                      ),
+                  ],
+                ),
+                if (_details && detail.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  SelectableText(
                     detail,
                     textAlign: TextAlign.center,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelSmall
+                    style: theme.textTheme.bodySmall
                         ?.copyWith(color: glass.textSecondary),
                   ),
-                ),
+                ],
               ],
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Try again'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 }
+
+/// Centered hint for empty states: a soft icon well, the message below,
+/// wrapped in a panel.
 
 class EmptyState extends StatelessWidget {
   final IconData icon;

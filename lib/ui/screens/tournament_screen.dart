@@ -1,38 +1,42 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../models/award.dart';
 import '../../models/event.dart';
 import '../../models/live_event_data.dart';
 import '../../models/match.dart';
 import '../../models/skill.dart';
-import '../../providers/app_providers.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/leaderboard_providers.dart';
-import '../../providers/settings_provider.dart';
 import '../../providers/tournament_provider.dart';
 import '../../services/prediction_service.dart';
-import '../../utils/date_helpers.dart';
-import '../../utils/trueskill.dart';
 import '../layout/breakpoints.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
 import '../widgets/app_title.dart';
+import '../widgets/board_motion.dart';
 import '../widgets/common.dart';
 import '../widgets/dot_mesh_background.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/leaderboard_tile.dart';
 import '../widgets/match_tile.dart';
+import '../widgets/tournament/ticking.dart';
+import '../widgets/tournament/tournament_panels.dart';
 
-/// The live tournament view: my-team status strip, refresh countdown, and
-/// tabs for rankings / matches / skills / awards — all fed by the 1-minute
-/// polling loop in TournamentModeService.
+/// The live tournament board — the screen a team leaves open in the pits.
 ///
-/// On a wide window it becomes the second-monitor board: a large status
-/// strip (rank, rank movement, next-match countdown, auto-refresh ring) over
-/// RANKS and MATCHES side by side, with SKILLS / AWARDS as tabs beside them.
+/// Priority order, top to bottom: NEXT MATCH (code, countdown, queue, pace),
+/// the brief for that match, my next matches with odds, my projected
+/// finish, my skills at the event, the alliance-selection outlook; then the
+/// event's Ranks / Matches / Skills / Awards boards. On a phone (and up to
+/// the expanded breakpoint) it is one column with the boards' tabs pinned
+/// under my panels; expanded, my panels sit left of the tabbed boards.
+///
+/// Nothing here runs on a clock except two tiny leaves (the countdown and
+/// the "checked" line). The prediction engine, the forecast and the brief
+/// are built once per distinct snapshot in tournament_provider.dart and
+/// shared by every panel and tab.
 class TournamentScreen extends ConsumerStatefulWidget {
   final VexEvent event;
 
@@ -44,74 +48,69 @@ class TournamentScreen extends ConsumerStatefulWidget {
 
 class _TournamentScreenState extends ConsumerState<TournamentScreen>
     with TickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 4, vsync: this);
-
-  /// The desktop side column's SKILLS / AWARDS tabs.
-  late final TabController _sideTabs = TabController(length: 2, vsync: this);
-  Timer? _ticker;
-
-  // Rank movement between consecutive live snapshots (positive = up).
-  DateTime? _seenAt;
-  int? _seenRank;
-  int _rankDelta = 0;
+  static const _tabLabels = ['Ranks', 'Matches', 'Skills', 'Awards'];
+  TabController? _tabs;
+  bool _manualRefresh = false;
 
   @override
-  void initState() {
-    super.initState();
-    // Repaint the countdown chip every second.
-    _ticker = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => mounted ? setState(() {}) : null,
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduce Motion: tab switches swap instantly.
+    _tabs ??= TabController(
+      length: _tabLabels.length,
+      vsync: this,
+      animationDuration: MediaQuery.of(context).disableAnimations
+          ? Duration.zero
+          : null,
     );
   }
 
   @override
   void dispose() {
-    _ticker?.cancel();
-    _tabs.dispose();
-    _sideTabs.dispose();
+    _tabs?.dispose();
     super.dispose();
   }
 
-  void _trackRank(LiveEventData data, int? teamId) {
-    if (teamId == null || data.fetchedAt == _seenAt) return;
-    final rank = data.rankingFor(teamId)?.rank;
-    if (_seenRank != null && rank != null && rank != _seenRank) {
-      _rankDelta = _seenRank! - rank;
+  /// A refresh the user asked for: the button shows its spinner only for
+  /// these, never for the automatic ones (nothing moves on a routine
+  /// refresh except values that changed).
+  Future<void> _refresh() async {
+    if (_manualRefresh) return;
+    setState(() => _manualRefresh = true);
+    try {
+      await ref.read(tournamentControllerProvider).refreshNow();
+    } finally {
+      if (mounted) setState(() => _manualRefresh = false);
     }
-    _seenRank = rank ?? _seenRank;
-    _seenAt = data.fetchedAt;
   }
 
-  TabBar _tabBar(TabController controller, List<String> labels) {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    return TabBar(
-      controller: controller,
-      dividerHeight: 0,
-      indicator: ShapeDecoration(
-        color: theme.colorScheme.primary.withValues(alpha: 0.16),
-        shape: const RoundedRectangleBorder(borderRadius: VortexShapes.chip),
-      ),
-      indicatorSize: TabBarIndicatorSize.tab,
-      labelColor: theme.colorScheme.primary,
-      unselectedLabelColor: glass.textSecondary,
-      labelStyle: theme.textTheme.labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w600),
-      tabs: [for (final l in labels) Tab(text: l, height: 36)],
-    );
-  }
+  void _openTeam(int teamId) => AppNav.openTeam(context, teamId: teamId);
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    final service = ref.watch(tournamentModeServiceProvider);
-    final dataAsync = ref.watch(tournamentDataProvider);
-    final data = dataAsync.value ?? service.latest;
-    final team = ref.watch(myTeamProvider).value?.data;
-    if (data != null) _trackRank(data, team?.id);
-    final wide = context.layoutSize.isExpanded;
+    final eventId = widget.event.id;
+    // Keyed by event: another event's last snapshot never shows here.
+    final data = ref.watch(tournamentDataProvider(eventId)).valueOrNull;
+    final error = ref.watch(tournamentStatusProvider.select((s) {
+      final status = s.valueOrNull;
+      return status?.eventId == eventId ? status?.error : null;
+    }));
+    final reduceMotion = MediaQuery.of(context).disableAnimations;
+
+    final Widget body;
+    if (data == null) {
+      body = error != null
+          ? ErrorState(
+              onRetry: _refresh,
+              error: error,
+              message: 'Couldn\'t load live data for this event.',
+            )
+          : _loading(reduceMotion);
+    } else {
+      body = context.layoutSize.isExpanded
+          ? _desktopBody(data, error)
+          : _phoneBody(data, error);
+    }
 
     return AppTitle(
       title: AppPaths.titled('Live · ${widget.event.name}'),
@@ -122,10 +121,15 @@ class _TournamentScreenState extends ConsumerState<TournamentScreen>
                 maxLines: 1, overflow: TextOverflow.ellipsis),
             actions: [
               IconButton(
-                tooltip: 'Refresh now',
-                onPressed: () =>
-                    ref.read(tournamentControllerProvider).refreshNow(),
-                icon: const Icon(Icons.refresh_rounded),
+                tooltip: _manualRefresh ? 'Refreshing…' : 'Refresh now',
+                onPressed: _manualRefresh ? null : _refresh,
+                icon: _manualRefresh && !reduceMotion
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded),
               ),
               IconButton(
                 tooltip: 'Exit tournament mode',
@@ -137,535 +141,477 @@ class _TournamentScreenState extends ConsumerState<TournamentScreen>
               ),
             ],
           ),
-          body: SafeArea(
-            bottom: false,
-            child: wide
-                ? _desktopBody(theme, glass, data, team?.id)
-                : _phoneBody(theme, glass, data, team?.id),
-          ),
+          body: SafeArea(bottom: false, child: body),
         ),
       ),
     );
   }
 
-  Widget _waiting(ThemeData theme) => Row(
-        children: [
-          const SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator.adaptive(),
-          ),
-          const SizedBox(width: 12),
-          Text('Fetching live data…', style: theme.textTheme.bodyMedium),
-        ],
-      );
-
-  String _refreshLabel(LiveEventData? data, DateTime? nextRefreshAt) =>
-      data != null
-          ? 'Updated ${DateHelpers.relative(data.fetchedAt)}'
-              '${nextRefreshAt != null ? ' · next ${DateHelpers.until(nextRefreshAt)}' : ''}'
-          : 'Waiting for first refresh…';
-
-  Widget _phoneBody(
-    ThemeData theme,
-    GlassPalette glass,
-    LiveEventData? data,
-    int? teamId,
-  ) {
-    final service = ref.read(tournamentModeServiceProvider);
-    return Column(
+  Widget _loading(bool reduceMotion) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
       children: [
-        // ---- My team live strip -------------------------------------
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: GlassContainer(
-            emphasized: true,
-            child: data == null || teamId == null
-                ? _waiting(theme)
-                : _teamStrip(theme, glass, data, teamId),
-          ),
-        ),
-        if (data != null && data.fromCache)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: StaleDataBanner(),
-          ),
-        // ---- Refresh status ------------------------------------------
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-          child: Row(
-            children: [
-              Icon(Icons.sync_rounded, size: 13, color: glass.textSecondary),
-              const SizedBox(width: 6),
-              Text(
-                _refreshLabel(data, service.nextRefreshAt),
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: glass.textSecondary),
-              ),
-            ],
-          ),
-        ),
-        // ---- Tabs ------------------------------------------------------
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-          child: GlassContainer(
-            padding: const EdgeInsets.all(4),
-            bevel: 12,
-            child: _tabBar(_tabs, const ['Ranks', 'Matches', 'Skills', 'Awards']),
-          ),
-        ),
-        Expanded(
-          child: data == null
-              ? const Center(child: CircularProgressIndicator.adaptive())
-              : TabBarView(
-                  controller: _tabs,
-                  children: [
-                    _rankingsTab(data, teamId),
-                    _matchesTab(data, teamId),
-                    _skillsTab(data, teamId),
-                    _awardsTab(data, teamId),
-                  ],
-                ),
-        ),
-      ],
-    );
-  }
-
-  /// Desktop: one glanceable board.
-  Widget _desktopBody(
-    ThemeData theme,
-    GlassPalette glass,
-    LiveEventData? data,
-    int? teamId,
-  ) {
-    Widget column(String title, Widget child) => Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 16, 0),
-                child: SectionHeader(title),
-              ),
-              Expanded(child: child),
-            ],
-          ),
-        );
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: GlassContainer(
-            emphasized: true,
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-            child: data == null || teamId == null
-                ? _waiting(theme)
-                : _desktopStrip(theme, glass, data, teamId),
-          ),
-        ),
-        if (data != null && data.fromCache)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: StaleDataBanner(),
-          ),
-        Expanded(
-          child: data == null
-              ? const Center(child: CircularProgressIndicator.adaptive())
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    column('Ranks', _rankingsTab(data, teamId)),
-                    column('Matches', _matchesTab(data, teamId)),
-                    Expanded(
-                      child: Column(
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 22, 16, 0),
-                            child: GlassContainer(
-                              padding: const EdgeInsets.all(4),
-                              bevel: 12,
-                              child: _tabBar(
-                                  _sideTabs, const ['Skills', 'Awards']),
-                            ),
-                          ),
-                          Expanded(
-                            child: TabBarView(
-                              controller: _sideTabs,
-                              children: [
-                                _skillsTab(data, teamId),
-                                _awardsTab(data, teamId),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-        ),
-      ],
-    );
-  }
-
-  /// The second-monitor strip: big rank with its movement, the next match
-  /// with a live countdown, and a ring counting down to the next refresh.
-  Widget _desktopStrip(
-    ThemeData theme,
-    GlassPalette glass,
-    LiveEventData data,
-    int teamId,
-  ) {
-    final service = ref.read(tournamentModeServiceProvider);
-    final settings = ref.watch(settingsProvider);
-    final ranking = data.rankingFor(teamId);
-    final next = data.nextMatchFor(teamId);
-    final big = theme.textTheme.displaySmall?.copyWith(
-      fontWeight: FontWeight.w800,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    final delta = _rankDelta;
-    final deltaColor = delta > 0
-        ? VortexColors.onTint(context, VortexColors.live)
-        : delta < 0
-            ? VortexColors.onTint(context, VortexColors.alertRed)
-            : glass.textSecondary;
-
-    // Refresh ring: how much of the interval is left.
-    final interval = settings.refreshIntervalSeconds > 0
-        ? settings.refreshIntervalSeconds
-        : 60;
-    final nextAt = service.nextRefreshAt;
-    final remaining =
-        nextAt?.difference(DateTime.now()).inSeconds.clamp(0, interval);
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        // Rank + movement.
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('RANK', style: theme.textTheme.labelSmall),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(ranking != null ? '#${ranking.rank}' : '—',
-                    style: big?.copyWith(color: theme.colorScheme.primary)),
-                const SizedBox(width: 14),
-                Text(
-                  delta > 0
-                      ? '▲ $delta'
-                      : delta < 0
-                          ? '▼ ${-delta}'
-                          : '—',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    color: deltaColor,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-            ),
-            Text(
-              ranking != null
-                  ? '${ranking.record} · of ${data.rankings.length}'
-                  : 'Not ranked yet',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: glass.textSecondary),
-            ),
-          ],
-        ),
-        Container(
-          width: 0.5,
-          height: 76,
-          margin: const EdgeInsets.symmetric(horizontal: 24),
-          color: glass.border,
-        ),
-        // Next match + countdown.
-        Expanded(
+        GlassContainer(
+          emphasized: true,
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('NEXT MATCH', style: theme.textTheme.labelSmall),
-              Text(
-                next?.name ?? 'No matches queued',
-                style: theme.textTheme.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.w700),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              Text(
-                next != null
-                    ? '${next.scheduled != null ? DateHelpers.until(next.scheduled) : 'time TBD'}'
-                        '${next.field != null ? ' · ${next.field}' : ''}'
-                    : 'Check the schedule',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  color: next?.scheduled != null
-                      ? theme.colorScheme.primary
-                      : glass.textSecondary,
-                  fontWeight: FontWeight.w700,
-                ),
+              Text('NEXT MATCH',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      letterSpacing: 1.6, color: glass.textSecondary)),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  if (!reduceMotion) ...[
+                    const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    const SizedBox(width: 12),
+                  ],
+                  Text('Fetching live data…',
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(color: glass.textSecondary)),
+                ],
               ),
             ],
           ),
         ),
-        // Auto-refresh ring.
-        Column(
-          children: [
-            SizedBox(
-              width: 58,
-              height: 58,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  SizedBox.expand(
-                    child: CircularProgressIndicator(
-                      value: remaining == null ? 0 : remaining / interval,
-                      strokeWidth: 4,
-                      backgroundColor:
-                          theme.colorScheme.primary.withValues(alpha: 0.14),
-                    ),
+      ],
+    );
+  }
+
+  // ───────────────────────────── layouts ─────────────────────────────
+
+  /// Phone and medium: my panels, then the boards' tabs pinned on top of
+  /// the board lists, all in one scroll.
+  Widget _phoneBody(LiveEventData data, Object? error) {
+    final tabs = _tabs!;
+    return NestedScrollView(
+      headerSliverBuilder: (context, _) => [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          sliver: SliverToBoxAdapter(child: _board(data, error)),
+        ),
+        SliverOverlapAbsorber(
+          handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+          sliver: SliverPersistentHeader(
+            pinned: true,
+            delegate: _PinnedTabs(
+              background: Theme.of(context).colorScheme.surface,
+              child: _tabBar(tabs),
+            ),
+          ),
+        ),
+      ],
+      body: TabBarView(
+        controller: tabs,
+        children: [
+          for (final (i, label) in _tabLabels.indexed)
+            Builder(
+              builder: (context) => CustomScrollView(
+                key: PageStorageKey('live-$label'),
+                slivers: [
+                  SliverOverlapInjector(
+                    handle:
+                        NestedScrollView.sliverOverlapAbsorberHandleFor(context),
                   ),
-                  Text(
-                    remaining == null ? '—' : '${remaining}s',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
+                  ..._tabSlivers(i, data),
                 ],
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              remaining == null
-                  ? 'Auto-refresh off'
-                  : 'Updated ${DateHelpers.relative(data.fetchedAt)}',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: glass.textSecondary),
-            ),
-          ],
-        ),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _teamStrip(
-    ThemeData theme,
-    GlassPalette glass,
-    LiveEventData data,
-    int teamId,
-  ) {
-    final ranking = data.rankingFor(teamId);
-    final next = data.nextMatchFor(teamId);
+  /// Expanded: the second-monitor board — my panels on the left, the
+  /// event's boards tabbed on the right, each column scrolling on its own.
+  Widget _desktopBody(LiveEventData data, Object? error) {
+    final tabs = _tabs!;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('RANK', style: theme.textTheme.labelSmall),
-              const SizedBox(height: 4),
-              Text(
-                ranking != null
-                    ? '#${ranking.rank}'
-                    : '—',
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              if (ranking != null)
-                Text(
-                  '${ranking.record} · of ${data.rankings.length}',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: glass.textSecondary),
-                ),
-            ],
+          flex: 5,
+          child: SingleChildScrollView(
+            padding:
+                EdgeInsets.fromLTRB(16, 4, 8, scrollEndPadding(context)),
+            child: _board(data, error),
           ),
         ),
-        Container(width: 0.5, height: 52, color: glass.border),
-        const SizedBox(width: 14),
         Expanded(
-          flex: 2,
+          flex: 6,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('NEXT MATCH', style: theme.textTheme.labelSmall),
-              const SizedBox(height: 4),
-              Text(
-                next?.name ?? 'No matches queued',
-                style: theme.textTheme.titleMedium,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 10, 16, 0),
+                child: _tabBar(tabs),
               ),
-              Text(
-                next != null
-                    ? '${next.scheduled != null ? DateHelpers.until(next.scheduled) : 'time TBD'}'
-                        '${next.field != null ? ' · ${next.field}' : ''}'
-                    : 'Check the schedule tab',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: glass.textSecondary),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Season form for the event's teams from the server (empty until loaded).
-  (Map<int, TrueSkillRating>, Map<int, int>) get _priors =>
-      ref.watch(eventPriorsProvider(widget.event.id)).value ??
-      (const <int, TrueSkillRating>{}, const <int, int>{});
-
-  Widget _rankingsTab(LiveEventData data, int? teamId) {
-    if (data.rankings.isEmpty) {
-      return const EmptyState(
-        icon: Icons.leaderboard_rounded,
-        message: 'Rankings will appear once qualification matches start.',
-      );
-    }
-    final engine = PredictionEngine.build(
-        matches: data.matches,
-        skills: data.skills,
-        rankings: data.rankings,
-        priorRatings: _priors.$1,
-        priorPlayed: _priors.$2,
-        params: ref.watch(engineParamsProvider),
-                  net: ref.watch(learnedNetProvider));
-    final projected = engine.hasSignal
-        ? engine.projectedRankByTeam(
-            matches: data.matches, rankings: data.rankings)
-        : const <int, int>{};
-    // The API returns rankings in no guaranteed order (observed: last place
-    // first); the event page sorts them, so the live board does too.
-    final rankings = [...data.rankings]..sort((a, b) => a.rank.compareTo(b.rank));
-    final names = ref
-            .watch(teamNamesProvider(
-                teamNamesKey(rankings.map((r) => r.team.id))))
-            .value ??
-        const <int, String>{};
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-      itemCount: rankings.length,
-      itemBuilder: grouped(rankings.length, (context, i) {
-        final r = rankings[i];
-        return RankingTile(
-          ranking: r,
-          teamName: names[r.team.id],
-          highlighted: teamId != null && r.team.id == teamId,
-          projectedRank: projected[r.team.id],
-          onTap: () => AppNav.openTeam(context, teamId: r.team.id),
-        );
-      }),
-    );
-  }
-
-  Widget _matchesTab(LiveEventData data, int? teamId) {
-    if (data.matches.isEmpty) {
-      return const EmptyState(
-        icon: Icons.schedule_rounded,
-        message: 'The match schedule hasn\'t been posted yet.',
-      );
-    }
-    final matches = [...data.matches]..sort(VexMatch.chronological);
-    final engine = PredictionEngine.build(
-        matches: data.matches,
-        skills: data.skills,
-        rankings: data.rankings,
-        priorRatings: _priors.$1,
-        priorPlayed: _priors.$2,
-        params: ref.watch(engineParamsProvider),
-                  net: ref.watch(learnedNetProvider));
-    final predict = engine.hasSignal;
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-      itemCount: matches.length,
-      itemBuilder: grouped(matches.length, (context, i) => MatchTile(
-        match: matches[i],
-        myTeamId: teamId,
-        redWinProbability:
-            predict ? engine.redWinProbability(matches[i]) : null,
-      )),
-    );
-  }
-
-  Widget _skillsTab(LiveEventData data, int? teamId) {
-    final standings = SkillsStanding.fromRuns(data.skills);
-    if (standings.isEmpty) {
-      return const EmptyState(
-        icon: Icons.speed_rounded,
-        message: 'No skills runs at this event yet.',
-      );
-    }
-    final names = ref
-            .watch(teamNamesProvider(
-                teamNamesKey(standings.map((s) => s.team.id))))
-            .value ??
-        const <int, String>{};
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-      itemCount: standings.length,
-      itemBuilder: grouped(standings.length, (context, i) => SkillsStandingTile(
-        rank: i + 1,
-        standing: standings[i],
-        teamName: names[standings[i].team.id],
-        highlighted: teamId != null && standings[i].team.id == teamId,
-        onTap: () => AppNav.openTeam(context, teamId: standings[i].team.id),
-      )),
-    );
-  }
-
-  Widget _awardsTab(LiveEventData data, int? teamId) {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
-    if (data.awards.isEmpty) {
-      return const EmptyState(
-        icon: Icons.emoji_events_rounded,
-        message: 'Awards will show up here as they\'re announced.',
-      );
-    }
-    final awards = [...data.awards]
-      ..sort((a, b) => (a.order ?? 999).compareTo(b.order ?? 999));
-    return ListView.builder(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-      itemCount: awards.length,
-      itemBuilder: grouped(awards.length, (context, i) {
-        final a = awards[i];
-        final mine = teamId != null && a.wonByTeam(teamId);
-        return GlassContainer(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          bevel: 10,
-          emphasized: mine,
-          child: Row(
-            children: [
-              IconChip(
-                icon: Icons.emoji_events_rounded,
-                color: mine
-                    ? theme.colorScheme.primary
-                    : VortexColors.warmOrange,
-              ),
-              const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: TabBarView(
+                  controller: tabs,
                   children: [
-                    Text(a.cleanTitle, style: theme.textTheme.titleSmall),
-                    if (a.teamWinners.isNotEmpty)
-                      Text(
-                        a.teamWinners.map((w) => w.team.name).join(', '),
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: glass.textSecondary),
+                    for (final (i, label) in _tabLabels.indexed)
+                      CustomScrollView(
+                        key: PageStorageKey('live-wide-$label'),
+                        slivers: _tabSlivers(i, data, left: 8),
                       ),
                   ],
                 ),
               ),
             ],
           ),
-        );
-      }),
+        ),
+      ],
     );
   }
+
+  Widget _tabBar(TabController controller) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return GlassContainer(
+      padding: const EdgeInsets.all(4),
+      bevel: 12,
+      child: TabBar(
+        controller: controller,
+        dividerHeight: 0,
+        indicator: ShapeDecoration(
+          color: theme.colorScheme.primary.withValues(alpha: 0.16),
+          shape: const RoundedRectangleBorder(borderRadius: VortexShapes.chip),
+        ),
+        indicatorSize: TabBarIndicatorSize.tab,
+        labelColor: theme.colorScheme.primary,
+        unselectedLabelColor: glass.textSecondary,
+        labelStyle:
+            theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+        tabs: [for (final l in _tabLabels) Tab(text: l, height: 36)],
+      ),
+    );
+  }
+
+  // ───────────────────────────── my board ─────────────────────────────
+
+  /// The tracked team's panels in priority order. Every child is keyed, so
+  /// a section appearing (a banner, the alliance outlook) never remounts
+  /// its neighbours and replays their entrances; entrances themselves
+  /// ([FlapDrop]) play once, when the page opens.
+  Widget _board(LiveEventData data, Object? error) {
+    final brief = ref.watch(tournamentBriefProvider(widget.event.id));
+    final teamNumber = ref.watch(myTeamProvider).valueOrNull?.data.number;
+    final names = _names(data);
+    final glass = GlassPalette.of(context);
+    final theme = Theme.of(context);
+    final b = brief;
+    final matchBrief = b?.brief;
+    final alliance = b?.alliance;
+
+    Widget header(String key, String title) =>
+        SectionHeader(title, key: ValueKey('h-$key'));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _RefreshLine(key: const ValueKey('refresh'), data: data),
+        if (error != null)
+          StaleDataBanner(
+              key: const ValueKey('stale'), lastUpdated: data.fetchedAt),
+        FlapDrop(
+          key: const ValueKey('next'),
+          index: 0,
+          child: NextMatchPanel(data: data, brief: b, teamNumber: teamNumber),
+        ),
+        if (matchBrief != null) ...[
+          header('brief', 'Match brief · ${matchBrief.match.shortCode}'),
+          FlapDrop(
+            key: const ValueKey('brief'),
+            index: 1,
+            child: MatchBriefBoard(
+                brief: matchBrief, names: names, onOpenTeam: _openTeam),
+          ),
+        ],
+        if (b != null) ...[
+          header('mine', 'My matches'),
+          FlapDrop(
+            key: const ValueKey('mine'),
+            index: 2,
+            child: b.upcoming.isEmpty
+                ? GlassContainer(
+                    child: Text(
+                      b.qualsComplete
+                          ? 'All your qualification matches are played.'
+                          : 'No upcoming matches for you on the schedule.',
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(color: glass.textSecondary),
+                    ),
+                  )
+                : MyMatchesBoard(
+                    matches: b.upcoming,
+                    summary: b.remainingQuals == 0
+                        ? null
+                        : [
+                            '${b.remainingQuals} '
+                                '${b.remainingQuals == 1 ? 'QUAL' : 'QUALS'} LEFT',
+                            if (b.predictive)
+                              'EXPECTED +${b.remainingExpectedWp.toStringAsFixed(1)} WP',
+                          ].join(' · '),
+                  ),
+          ),
+          header('proj', 'Projected finish'),
+          FlapDrop(
+            key: const ValueKey('proj'),
+            index: 3,
+            child: ProjectionPanel(
+                projection: b.projection, predictive: b.predictive),
+          ),
+          header('skills', 'Skills at this event'),
+          FlapDrop(
+            key: const ValueKey('skills'),
+            index: 4,
+            child: SkillsPanel(skills: b.skills, teamNumber: teamNumber),
+          ),
+          if (alliance != null) ...[
+            header('alliances', 'Alliance selection outlook'),
+            FlapDrop(
+              key: const ValueKey('alliances'),
+              index: 5,
+              child: AllianceOutlookBoards(
+                outlook: alliance,
+                names: names,
+                teamNumber: teamNumber,
+                onOpenTeam: _openTeam,
+              ),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  /// Team names for every team in the division, in one batched lookup.
+  Map<int, String> _names(LiveEventData data) {
+    final ids = <int>{
+      for (final r in data.rankings) r.team.id,
+      for (final m in data.matches)
+        for (final a in m.alliances)
+          for (final t in a.teams) t.team.id,
+    };
+    return ref.watch(teamNamesProvider(teamNamesKey(ids))).valueOrNull ??
+        const <int, String>{};
+  }
+
+  // ───────────────────────────── the boards ─────────────────────────────
+
+  List<Widget> _tabSlivers(int tab, LiveEventData data, {double left = 16}) {
+    final padding =
+        EdgeInsets.fromLTRB(left, 12, 16, scrollEndPadding(context));
+    Widget empty(IconData icon, String message) => SliverFillRemaining(
+          hasScrollBody: false,
+          child: EmptyState(icon: icon, message: message),
+        );
+    Widget list(int count, IndexedWidgetBuilder builder) => SliverPadding(
+          padding: padding,
+          sliver: SliverList.builder(
+            itemCount: count,
+            itemBuilder: grouped(count, builder),
+          ),
+        );
+    final teamId = data.teamId;
+    switch (tab) {
+      case 0:
+        if (data.rankings.isEmpty) {
+          return [
+            empty(Icons.leaderboard_rounded,
+                'Rankings will appear once qualification matches start.'),
+          ];
+        }
+        // The API returns rankings in no guaranteed order.
+        final rankings = [...data.rankings]
+          ..sort((a, b) => a.rank.compareTo(b.rank));
+        final names = _names(data);
+        return [
+          list(
+            rankings.length,
+            (context, i) => RankingTile(
+              ranking: rankings[i],
+              teamName: names[rankings[i].team.id],
+              highlighted: rankings[i].team.id == teamId,
+              onTap: () => _openTeam(rankings[i].team.id),
+            ),
+          ),
+        ];
+      case 1:
+        if (data.matches.isEmpty) {
+          return [
+            empty(Icons.schedule_rounded,
+                'The match schedule hasn\'t been posted yet.'),
+          ];
+        }
+        final matches = [...data.matches]..sort(VexMatch.chronological);
+        final PredictionEngine? engine =
+            ref.watch(tournamentEngineProvider(widget.event.id));
+        final predict = engine != null && engine.hasSignal;
+        return [
+          list(
+            matches.length,
+            (context, i) => MatchTile(
+              match: matches[i],
+              myTeamId: teamId,
+              redWinProbability:
+                  predict ? engine.redWinProbability(matches[i]) : null,
+            ),
+          ),
+        ];
+      case 2:
+        final standings = SkillsStanding.fromRuns(data.skills);
+        if (standings.isEmpty) {
+          return [
+            empty(Icons.speed_rounded, 'No skills runs at this event yet.'),
+          ];
+        }
+        final names = ref
+                .watch(teamNamesProvider(
+                    teamNamesKey(standings.map((s) => s.team.id))))
+                .valueOrNull ??
+            const <int, String>{};
+        return [
+          list(
+            standings.length,
+            (context, i) => SkillsStandingTile(
+              rank: i + 1,
+              standing: standings[i],
+              teamName: names[standings[i].team.id],
+              highlighted: standings[i].team.id == teamId,
+              onTap: () => _openTeam(standings[i].team.id),
+            ),
+          ),
+        ];
+      default:
+        if (data.awards.isEmpty) {
+          return [
+            empty(Icons.emoji_events_rounded,
+                'Awards will show up here as they\'re announced.'),
+          ];
+        }
+        final awards = [...data.awards]
+          ..sort((a, b) => (a.order ?? 999).compareTo(b.order ?? 999));
+        return [
+          list(awards.length, (context, i) => _AwardRow(awards[i], teamId)),
+        ];
+    }
+  }
+}
+
+class _AwardRow extends StatelessWidget {
+  final Award award;
+  final int teamId;
+
+  const _AwardRow(this.award, this.teamId);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final mine = award.wonByTeam(teamId);
+    final winners = award.teamWinners.map((w) => w.team.name).join(', ');
+    return GlassContainer(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      bevel: 10,
+      // Your award: the row's own-team wash. The icon plate stays steel —
+      // awards are not live, and amber is the lamp.
+      emphasized: mine,
+      child: Row(
+        children: [
+          IconChip(icon: Icons.emoji_events_rounded, color: glass.textSecondary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(award.cleanTitle, style: theme.textTheme.titleSmall),
+                if (winners.isNotEmpty)
+                  Text(winners,
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: glass.textSecondary)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "CHECKED 20S AGO · LAST CHANGE 4M AGO · NEXT CHECK IN 40S" — honest about
+/// what the app knows: when it last asked the server, and when it last saw
+/// the data change (the server's own cache age isn't exposed to the app).
+class _RefreshLine extends ConsumerWidget {
+  final LiveEventData data;
+
+  const _RefreshLine({super.key, required this.data});
+
+  static String _until(DateTime next, DateTime now) {
+    final s = next.difference(now).inSeconds;
+    if (s <= 5) return 'NOW';
+    if (s < 60) return 'IN ${((s + 9) ~/ 10) * 10}S';
+    return 'IN ${(s / 60).ceil()}M';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final next = ref.watch(
+        tournamentStatusProvider.select((s) => s.valueOrNull?.nextRefreshAt));
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 12),
+      child: Ticking(
+        builder: (context, now) => Text(
+          [
+            'CHECKED ${agoLabel(data.fetchedAt, now).toUpperCase()}',
+            if (data.changedAt != null)
+              'LAST CHANGE ${agoLabel(data.changedAt, now).toUpperCase()}',
+            next == null ? 'AUTO-REFRESH OFF' : 'NEXT CHECK ${_until(next, now)}',
+          ].join(' · '),
+          style: theme.textTheme.labelSmall
+              ?.copyWith(color: glass.textSecondary, letterSpacing: 1.2),
+        ),
+      ),
+    );
+  }
+}
+
+/// The boards' tab bar, pinned on a flap-black strip so lists scroll under
+/// it rather than through it.
+class _PinnedTabs extends SliverPersistentHeaderDelegate {
+  final Widget child;
+  final Color background;
+
+  const _PinnedTabs({required this.child, required this.background});
+
+  static const _height = 60.0;
+
+  @override
+  double get minExtent => _height;
+
+  @override
+  double get maxExtent => _height;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlaps) =>
+      ColoredBox(
+        color: background,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: child,
+        ),
+      );
+
+  @override
+  bool shouldRebuild(_PinnedTabs old) =>
+      old.child != child || old.background != background;
 }

@@ -23,12 +23,31 @@ class MatchTile extends StatelessWidget {
   final int? myTeamId;
   final double? redWinProbability;
 
+  /// A finished upset: the winner's PRE-match chance (e.g. 0.28). Shown as a
+  /// steel UPSET tag beside the winning alliance; null for no tag.
+  final double? upsetWinnerOdds;
+
+  /// Where [upsetWinnerOdds] came from, for the tag's tooltip and label
+  /// (e.g. "the server's frozen pre-match prediction").
+  final String? upsetSource;
+
   const MatchTile({
     super.key,
     required this.match,
     this.myTeamId,
     this.redWinProbability,
+    this.upsetWinnerOdds,
+    this.upsetSource,
   });
+
+  /// Rows switch to the one-line board layout at this inner width (the
+  /// fixed columns plus room for both alliances). Below it they stack.
+  static const double wideRowWidth = 760;
+
+  /// Whether rows in a list [listWidth] wide (16 px list padding each side,
+  /// inside a grouped panel) use the one-line layout — so a list shows
+  /// [header] exactly when its rows are columnar.
+  static bool wideIn(double listWidth) => listWidth - 32 - 8 - 24 >= wideRowWidth;
 
   /// Board status for an unplayed match, from the clock.
   static String _clock(VexMatch m) {
@@ -52,8 +71,9 @@ class MatchTile extends StatelessWidget {
       bevel: 10,
       emphasized: mine,
       child: LayoutBuilder(
-        builder: (context, box) =>
-            box.maxWidth >= 560 ? _wide(context) : _narrow(context),
+        builder: (context, box) => box.maxWidth >= wideRowWidth
+            ? _wide(context)
+            : _narrow(context),
       ),
     );
   }
@@ -61,8 +81,11 @@ class MatchTile extends StatelessWidget {
   Widget _code(BuildContext context, double size) =>
       FlapText(match.shortCode, size: size, minCells: 3, padLeft: false);
 
-  // Board columns, shared by the rows and [header] so they line up.
-  static const double _codeW = 132, _allianceW = 240, _statusW = 210;
+  // Board columns, shared by the rows and [header] so they line up. The
+  // alliances and field share what is left (flex 5 · 5 · 2), so a row never
+  // runs past its panel between the breakpoint and a full desktop width.
+  static const double _codeW = 132, _statusW = 240;
+  static const int _allianceFlex = 5, _fieldFlex = 2;
 
   /// The board's column header for wide rows: MATCH · RED · BLUE · FIELD ·
   /// STATUS, inset to line up with rows inside a grouped panel.
@@ -76,9 +99,13 @@ class MatchTile extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(width: _codeW + 12, child: Text('MATCH', style: style)),
-          SizedBox(width: _allianceW + 16, child: Text('RED', style: style)),
-          SizedBox(width: _allianceW + 16, child: Text('BLUE', style: style)),
-          Expanded(child: Text('FIELD', style: style)),
+          Expanded(
+              flex: _allianceFlex, child: Text('RED', style: style)),
+          const SizedBox(width: 16),
+          Expanded(
+              flex: _allianceFlex, child: Text('BLUE', style: style)),
+          const SizedBox(width: 16),
+          Expanded(flex: _fieldFlex, child: Text('FIELD', style: style)),
           const SizedBox(width: 12),
           SizedBox(
               width: _statusW,
@@ -94,20 +121,25 @@ class MatchTile extends StatelessWidget {
     final glass = GlassPalette.of(context);
     return Row(
       children: [
+        // A long elimination code ("R16 3-2") shrinks to its column rather
+        // than running into the red alliance.
         SizedBox(
             width: _codeW,
-            child: Align(
-                alignment: Alignment.centerLeft, child: _code(context, 22))),
+            child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: _code(context, 22))),
         const SizedBox(width: 12),
-        SizedBox(
-            width: _allianceW,
+        Expanded(
+            flex: _allianceFlex,
             child: _alliance(context, match.red, VortexColors.allianceRed)),
         const SizedBox(width: 16),
-        SizedBox(
-            width: _allianceW,
+        Expanded(
+            flex: _allianceFlex,
             child: _alliance(context, match.blue, VortexColors.allianceBlue)),
         const SizedBox(width: 16),
         Expanded(
+          flex: _fieldFlex,
           child: Text(
             (match.field ?? '').toUpperCase(),
             maxLines: 1,
@@ -117,8 +149,45 @@ class MatchTile extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 12),
-        SizedBox(width: _statusW, child: _status(context, alignEnd: true)),
+        SizedBox(
+          width: _statusW,
+          // Never wider than its column: a long clock + odds, or WIN +
+          // UPSET + FINAL + score, scales down instead of overflowing.
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: _status(context, alignEnd: true, upsetTag: true),
+          ),
+        ),
       ],
+    );
+  }
+
+  /// The steel UPSET tag: "UPSET 28%" — the winner's pre-match chance.
+  Widget? _upsetTag(BuildContext context) {
+    final odds = upsetWinnerOdds;
+    if (odds == null) return null;
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final pct = (odds * 100).round().clamp(1, 99);
+    final source = upsetSource ?? 'the pre-match prediction';
+    return Semantics(
+      label: 'Upset: the winner had a $pct percent chance before the match, '
+          'from $source',
+      excludeSemantics: true,
+      child: webTooltip(
+        'Upset — the winner had a $pct% chance before the match ($source)',
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            borderRadius: VortexShapes.chip,
+            border: Border.all(color: glass.border),
+          ),
+          child: Text('UPSET $pct%',
+              style: theme.textTheme.labelSmall?.copyWith(
+                  color: glass.textPrimary, fontWeight: FontWeight.w700)),
+        ),
+      ),
     );
   }
 
@@ -133,19 +202,38 @@ class MatchTile extends StatelessWidget {
           children: [
             _code(context, 18),
             const SizedBox(width: 10),
-            if ((match.field ?? '').isNotEmpty)
-              Expanded(
-                child: Text(
-                  match.field!.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall
-                      ?.copyWith(color: glass.textSecondary),
+            // The status keeps its natural size and the field takes what is
+            // left; on a 320 px phone a long status ("RUNNING LATE" + odds
+            // beside an elimination code) scales down instead of overflowing.
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) => Row(
+                  children: [
+                    if ((match.field ?? '').isNotEmpty)
+                      Expanded(
+                        child: Text(
+                          match.field!.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall
+                              ?.copyWith(color: glass.textSecondary),
+                        ),
+                      )
+                    else
+                      const Spacer(),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child:
+                            _status(context, alignEnd: true, compact: true),
+                      ),
+                    ),
+                  ],
                 ),
-              )
-            else
-              const Spacer(),
-            _status(context, alignEnd: true, compact: true),
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -161,17 +249,19 @@ class MatchTile extends StatelessWidget {
   /// FINAL + score, or the clock + the model's odds; amber lamp when the
   /// match is on the field.
   Widget _status(BuildContext context,
-      {bool alignEnd = false, bool compact = false}) {
+      {bool alignEnd = false, bool compact = false, bool upsetTag = false}) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     final label = theme.textTheme.labelMedium;
     if (match.hasResult) {
       final r = match.red?.score ?? 0, b = match.blue?.score ?? 0;
       final result = myTeamId != null ? match.resultFor(myTeamId!) : null;
+      final tag = upsetTag ? _upsetTag(context) : null;
       return Row(
         mainAxisAlignment:
             alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
         children: [
+          if (tag != null) ...[tag, const SizedBox(width: 8)],
           if (result != null) ...[
             Text(
               switch (result) { 'W' => 'WIN', 'L' => 'LOSS', _ => 'TIE' },
@@ -263,6 +353,8 @@ class MatchTile extends StatelessWidget {
     final decided = match.hasResult && r != b;
     final isWinner = decided && ((alliance.color == 'red') == (r > b));
     final dim = decided && !isWinner;
+    // Phone rows carry the UPSET tag beside the alliance that pulled it off.
+    final tag = withScore && isWinner ? _upsetTag(context) : null;
     return Row(
       children: [
         Container(width: 3, height: 18, color: color),
@@ -292,13 +384,16 @@ class MatchTile extends StatelessWidget {
             ),
           ),
         ),
-        if (withScore && match.hasResult)
+        if (tag != null) ...[const SizedBox(width: 8), tag],
+        if (withScore && match.hasResult) ...[
+          const SizedBox(width: 8),
           Text(
             '${alliance.score ?? '—'}',
             style: theme.textTheme.titleLarge?.copyWith(
               color: dim ? glass.textSecondary : glass.textPrimary,
             ),
           ),
+        ],
       ],
     );
   }
@@ -358,17 +453,12 @@ class MatchTile extends StatelessWidget {
             }
           : null,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        // 14 + 16 + 14: a 44 px row, the minimum thumb target.
+        padding: const EdgeInsets.symmetric(vertical: 14),
         child: Row(
           children: [
-            Container(
-              width: 3,
-              height: 16,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+            // The alliance rule: a square 3 px bar, as in the rows.
+            Container(width: 3, height: 16, color: color),
             const SizedBox(width: 10),
             Expanded(
               child: Text(team.name, style: theme.textTheme.titleSmall),

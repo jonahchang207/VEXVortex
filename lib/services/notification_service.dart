@@ -51,12 +51,14 @@ class NotificationService {
     }
   }
 
-  Future<void> show(String title, String body) async {
+  /// Show a notification now. A stable [id] (e.g. one per match) replaces an
+  /// earlier banner with the same id instead of stacking a duplicate.
+  Future<void> show(String title, String body, {int? id}) async {
     if (!supported) return;
     if (!_initialized) await init();
     try {
       await _plugin.show(
-        _nextId++,
+        id ?? _nextId++,
         title,
         body,
         const NotificationDetails(

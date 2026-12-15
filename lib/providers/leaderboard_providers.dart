@@ -136,22 +136,52 @@ Future<List<SkillsStanding>> _onlyV5(
   }
 }
 
+/// The events the season skills board draws from, in start order: the
+/// season's Signature and Worlds events plus the team's own, minus any that
+/// have not started (they have no runs, and each would cost an API request).
+/// Undated events sort last.
+List<VexEvent> startedSkillsTargets(Iterable<VexEvent> targets,
+    {DateTime? now}) {
+  final at = now ?? DateTime.now();
+  return [
+    for (final e in targets)
+      if (e.start == null || !e.start!.isAfter(at)) e,
+  ]..sort(compareEventStart);
+}
+
+/// Started events behind the season-scope skills board. Empty means the board
+/// is empty because nothing has started — the screen says so.
+final skillsSeasonTargetsProvider =
+    FutureProvider<List<VexEvent>>((ref) async {
+  final season = await ref.watch(activeSeasonProvider.future);
+  if (season == null) return const [];
+
+  final index = await ref.watch(eventIndexProvider.future);
+  final myEvents =
+      ref.read(myEventsProvider).valueOrNull?.data ?? const <VexEvent>[];
+  return startedSkillsTargets({
+    for (final e in index)
+      if (e.season.id == season.id &&
+          (e.level == 'Signature' || e.level == 'World'))
+        e.id: e,
+    for (final e in myEvents)
+      if (e.season.id == season.id) e.id: e,
+  }.values);
+});
+
 /// Skills standings for the selected scope, already aggregated per team.
 final skillsLeaderboardProvider =
     FutureProvider<SyncResult<List<SkillsStanding>>>((ref) async {
   final event = ref.watch(leaderboardEventProvider);
   final api = ref.watch(vexApiProvider);
   final sync = ref.watch(dataSyncProvider);
-  final supabase = ref.watch(supabaseServiceProvider);
 
   if (event != null) {
     // Event scope: VEX API first, Supabase JSON cache as fallback.
     final result = await sync.fetchWithFallback<List<SkillRun>>(
       cacheKey: 'skills:event:${event.id}',
       remote: () => api.getEventSkills(event.id),
-      encode: (runs) => encodeList(runs, (r) => r.toJson()),
       decode: (json) => decodeList(json, SkillRun.fromJson),
-      alsoWriteTyped: (runs) => supabase.upsertSkills(runs),
     );
     return SyncResult(
       await _onlyV5(ref, SkillsStanding.fromRuns(result.data)),
@@ -161,31 +191,12 @@ final skillsLeaderboardProvider =
   }
 
   // Season scope: LIVE from the VEX API — skills aggregated across the
-  // season's premier events (Signature/Worlds) plus the user's own events.
-  // No Supabase dependency; results are written through afterwards so the
-  // learning corpus still grows.
-  final season = await ref.watch(activeSeasonProvider.future);
-  if (season == null) return const SyncResult(<SkillsStanding>[]);
-
-  final index = await ref.watch(eventIndexProvider.future);
-  final myEvents = ref.read(myEventsProvider).value?.data ?? const <VexEvent>[];
-  final targets = <int, VexEvent>{
-    for (final e in index)
-      if (e.season.id == season.id &&
-          (e.level == 'Signature' || e.level == 'World'))
-        e.id: e,
-    for (final e in myEvents)
-      if (e.season.id == season.id) e.id: e,
-  };
-  final ordered = targets.values.toList()
-    ..sort((a, b) {
-      final at = a.start, bt = b.start;
-      if (at == null || bt == null) return 0;
-      return at.compareTo(bt);
-    });
-
+  // season's premier events (Signature/Worlds) plus the user's own events
+  // that have started. No Supabase dependency.
+  final events = (await ref.watch(skillsSeasonTargetsProvider.future))
+      .take(40)
+      .toList();
   final runs = <SkillRun>[];
-  final events = ordered.take(40).toList();
   for (var i = 0; i < events.length; i += 5) {
     final chunk = events.sublist(i, i + 5 > events.length ? events.length : i + 5);
     await Future.wait(chunk.map((e) async {
@@ -194,7 +205,6 @@ final skillsLeaderboardProvider =
       } catch (_) {/* one event failing shouldn't sink the board */}
     }));
   }
-  unawaited(supabase.upsertSkills(runs));
   return SyncResult(await _onlyV5(ref, SkillsStanding.fromRuns(runs)),
       fromCache: false);
 });
@@ -440,6 +450,6 @@ Future<void> _learn(
 /// The scoping options offered in the leaderboard event picker: season-wide
 /// plus each of the team's events.
 final leaderboardScopeChoicesProvider = Provider<List<VexEvent>>((ref) {
-  final events = ref.watch(myEventsProvider).value?.data ?? const <VexEvent>[];
+  final events = ref.watch(myEventsProvider).valueOrNull?.data ?? const <VexEvent>[];
   return [...events]..sort(VexEvent.byTime);
 });

@@ -9,6 +9,8 @@ import '../../providers/search_provider.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_routes.dart';
 import '../theme/colors.dart';
+import 'common.dart';
+import 'glass_container.dart';
 import 'vortex_glyphs.dart';
 
 /// Focus node of the top bar's search field, so `/` can jump into it from
@@ -153,6 +155,7 @@ class _TopSearchFieldState extends ConsumerState<TopSearchField> {
     final glass = GlassPalette.of(context);
     final focused = topSearchFocus.hasFocus;
     final primary = theme.colorScheme.primary;
+    final hasText = _controller.text.isNotEmpty;
 
     final field = MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -209,24 +212,20 @@ class _TopSearchFieldState extends ConsumerState<TopSearchField> {
                   ),
                 ),
             ),
-            if (_controller.text.isNotEmpty)
-              IconButton(
-                tooltip: 'Clear',
-                visualDensity: VisualDensity.compact,
-                iconSize: 16,
-                onPressed: () {
-                  _controller.clear();
-                  _onChanged('');
-                  topSearchFocus.requestFocus();
-                },
-                icon: Icon(Icons.close_rounded, color: glass.textSecondary),
+            // The clear glyph is drawn here; its 44 px hit area is laid
+            // over the field's end below, so the field keeps its 38 px look.
+            if (hasText)
+              SizedBox(
+                width: 28,
+                child: Icon(Icons.close_rounded,
+                    size: 16, color: glass.textSecondary),
               )
             else if (!focused)
               Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(5),
+                  borderRadius: VortexShapes.chip,
                   border: Border.all(color: glass.border),
                 ),
                 child: Text('/',
@@ -235,6 +234,33 @@ class _TopSearchFieldState extends ConsumerState<TopSearchField> {
               ),
           ],
         ),
+      ),
+    );
+
+    // 44 px tall (the 38 px field centred, 3 px of air above and below —
+    // the top bar centres it, so nothing moves) so the clear button's hit
+    // area can be a full 44 x 44 thumb target over the field's end.
+    final target = SizedBox(
+      height: _hitHeight,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          field,
+          if (hasText)
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: _hitHeight,
+              child: TapTarget(
+                onTap: _clear,
+                tooltip: 'Clear',
+                semanticLabel: 'Clear search',
+                shape: VortexShapes.droplet,
+                child: const SizedBox.expand(),
+              ),
+            ),
+        ],
       ),
     );
 
@@ -253,7 +279,8 @@ class _TopSearchFieldState extends ConsumerState<TopSearchField> {
               link: _link,
               targetAnchor: Alignment.bottomRight,
               followerAnchor: Alignment.topRight,
-              offset: const Offset(0, 8),
+              // 8 px under the visible field (the target has 3 px of air).
+              offset: const Offset(0, 8 - (_hitHeight - 38) / 2),
               child: TapRegion(
                 groupId: _tapGroup,
                 child: _ResultsPanel(
@@ -267,10 +294,18 @@ class _TopSearchFieldState extends ConsumerState<TopSearchField> {
               ),
             ),
           ),
-          child: field,
+          child: target,
         ),
       ),
     );
+  }
+
+  static const double _hitHeight = 44;
+
+  void _clear() {
+    _controller.clear();
+    _onChanged('');
+    topSearchFocus.requestFocus();
   }
 }
 
@@ -317,7 +352,7 @@ class _ResultsPanel extends ConsumerWidget {
                 width: 14,
                 height: 14,
                 child: CircularProgressIndicator(
-                    strokeWidth: 2, color: theme.colorScheme.primary),
+                    strokeWidth: 2, color: glass.textSecondary),
               ),
               const SizedBox(width: 10),
               Text('Searching…',
@@ -373,16 +408,17 @@ class _ResultsPanel extends ConsumerWidget {
         InkWell(
           onTap: onAll,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             child: Row(
               children: [
+                // An action, not a lamp: letter-white ink, not amber.
                 Expanded(
                   child: Text(
                     'All results for “${results.query}”',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.primary,
+                        color: glass.textPrimary,
                         fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -397,7 +433,9 @@ class _ResultsPanel extends ConsumerWidget {
     ];
 
     return Material(
-      color: dark ? const Color(0xFF141C19) : Colors.white,
+      // The overlay panel: steel frame in the dark, raised enamel by day
+      // (palette values only — no literals outside colors.dart).
+      color: dark ? glass.fill : glass.fillStrong,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(6),
@@ -409,7 +447,7 @@ class _ResultsPanel extends ConsumerWidget {
         decoration: BoxDecoration(
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: dark ? 0.45 : 0.16),
+              color: VortexColors.black.withValues(alpha: dark ? 0.45 : 0.16),
               blurRadius: 28,
               offset: const Offset(0, 12),
             ),
@@ -522,7 +560,7 @@ class _NumberTag extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
       decoration: BoxDecoration(
         color: glass.textSecondary.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: VortexShapes.chip,
       ),
       child: FittedBox(
         child: Text(number,

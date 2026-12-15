@@ -115,14 +115,22 @@ class SearchNotifier extends StateNotifier<SearchResults> {
     }
 
     Future<void> cachedTeamSearch() async {
-      for (final t in await supabase.searchTeams(query)) {
-        teams.putIfAbsent(t.id, () => t);
+      try {
+        for (final t in await supabase.searchTeams(query)) {
+          teams.putIfAbsent(t.id, () => t);
+        }
+      } catch (e) {
+        log.w('Cached team search failed: $e');
       }
     }
 
     Future<void> cachedEventSearch() async {
-      for (final e in await supabase.searchEventsByName(query)) {
-        events.putIfAbsent(e.id, () => e);
+      try {
+        for (final e in await supabase.searchEventsByName(query)) {
+          events.putIfAbsent(e.id, () => e);
+        }
+      } catch (e) {
+        log.w('Cached event search failed: $e');
       }
     }
 
@@ -187,27 +195,6 @@ class SearchNotifier extends StateNotifier<SearchResults> {
       isLoading: false,
       query: query,
     );
-
-    // Results are served instantly from the index/cache; refresh the top
-    // hits from the API by ID in the background and write them through to
-    // Supabase so the shared cache stays current (API is only queried with
-    // the specific ids it supports).
-    unawaited(_hydrateTopHits(sortedEvents.take(5).toList()));
-  }
-
-  Future<void> _hydrateTopHits(List<VexEvent> hits) async {
-    if (hits.isEmpty) return;
-    final api = _ref.read(vexApiProvider);
-    final supabase = _ref.read(supabaseServiceProvider);
-    final fresh = <VexEvent>[];
-    for (final hit in hits) {
-      try {
-        fresh.add(await api.getEvent(hit.id));
-      } catch (_) {/* stale copy stays; detail screen refetches anyway */}
-    }
-    if (fresh.isNotEmpty) {
-      await supabase.upsertEvents(fresh);
-    }
   }
 
   @override

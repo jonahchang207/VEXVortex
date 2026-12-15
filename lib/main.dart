@@ -24,23 +24,18 @@ Future<void> main() async {
   usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Load local prefs + the ADT key inventory before first frame.
-  final prefs = await SharedPreferences.getInstance();
-  final rotator = ApiKeyRotator();
-  await rotator.loadFromAsset();
+  // Browser chrome is the board's own background; once is enough (the
+  // theme is fixed), so it is not set from the app builder on every rebuild.
+  WebChrome.setThemeColor(VortexColors.backgroundDark);
 
-  // Supabase init is allowed to fail (device offline at launch): the app
-  // still runs, cache reads/writes just no-op until restart.
-  var supabaseUp = true;
-  try {
-    await Supabase.initialize(
-      url: _supabaseUrl(),
-      publishableKey: Env.supabasePublishableKey,
-    );
-  } catch (e) {
-    supabaseUp = false;
-    log.e('Supabase init failed — running without cache: $e');
-  }
+  // Prefs, the ADT key inventory and Supabase are independent: start them
+  // together so launch waits for the slowest, not the sum.
+  final rotator = ApiKeyRotator();
+  final (prefs, _, supabaseUp) = await (
+    SharedPreferences.getInstance(),
+    rotator.loadFromAsset(),
+    _initSupabase(),
+  ).wait;
 
   runApp(
     ProviderScope(
@@ -52,6 +47,25 @@ Future<void> main() async {
       child: VexVortexApp(router: buildAppRouter()),
     ),
   );
+}
+
+/// How long launch waits for Supabase before running without it.
+const _supabaseInitTimeout = Duration(seconds: 4);
+
+/// Supabase init is allowed to fail (device offline at launch, or the server
+/// not answering within [_supabaseInitTimeout]): the app still runs, cache
+/// reads just no-op until restart. Returns whether it came up.
+Future<bool> _initSupabase() async {
+  try {
+    await Supabase.initialize(
+      url: _supabaseUrl(),
+      publishableKey: Env.supabasePublishableKey,
+    ).timeout(_supabaseInitTimeout);
+    return true;
+  } catch (e) {
+    log.e('Supabase init failed — running without cache: $e');
+    return false;
+  }
 }
 
 /// The Supabase API URL. A path (the website's `--dart-define=SUPABASE_URL=/sb`)
@@ -83,8 +97,6 @@ class VexVortexApp extends ConsumerWidget {
       routerConfig: router,
       scrollBehavior: const _VortexScrollBehavior(),
       builder: (context, child) {
-        // Browser chrome is the board's own background.
-        WebChrome.setThemeColor(VortexColors.backgroundDark);
         // Desktop scaling: on big windows, type grows a little with the
         // window (on top of the user's own text-size setting).
         final mq = MediaQuery.of(context);

@@ -4,6 +4,7 @@ import '../layout/breakpoints.dart';
 import '../../services/forecast_service.dart';
 import '../../utils/trueskill.dart';
 import '../theme/colors.dart';
+import 'board_motion.dart';
 import 'common.dart';
 import 'glass_container.dart';
 import 'leaderboard_tile.dart';
@@ -11,9 +12,11 @@ import 'leaderboard_tile.dart';
 /// The Forecast tab of an event: projected standings, alliances, title odds
 /// and the next matches — all from the same engine as the match win-bars.
 ///
-/// Everything numeric animates *to* its value ([_Grow]), so the first paint
-/// sweeps in and every live refresh glides rather than jumps. With Reduce
-/// Motion on, values simply appear.
+/// Motion is the board's: headline numbers roll on [BoardStat] when the page
+/// opens, gauges grow to their value in under 300 ms ([_Grow]) and glide on
+/// a live refresh, rows fall open via their grouped board. Nothing is amber
+/// here — a forecast is neither live nor selected. With Reduce Motion on,
+/// values simply appear.
 class ForecastSection extends StatefulWidget {
   final EventForecast forecast;
   final Map<int, String> names;
@@ -111,42 +114,25 @@ class _ForecastSectionState extends State<ForecastSection> {
           ),
         );
 
+    // Headline numbers roll in on the board's drum when the page opens
+    // (BoardStat); a live refresh just shows the new value.
     final tiles = <Widget>[
-      tile(
-        'TEAMS',
-        _Grow(
-          value: f.standings.length.toDouble(),
-          builder: (v) => Text('${v.round()}'),
-        ),
-      ),
+      tile('TEAMS', BoardStat('${f.standings.length}')),
       if (f.preSchedule)
-        tile(
-          'WITH SEASON FORM',
-          _Grow(
-            value: f.ratedTeams.toDouble(),
-            builder: (v) => Text('${v.round()}/${f.standings.length}'),
-          ),
-        )
+        tile('WITH SEASON FORM',
+            BoardStat('${f.ratedTeams}/${f.standings.length}'))
       else
-        tile(
-          'PLAYED',
-          _Grow(
-            value: f.matchesPlayed.toDouble(),
-            builder: (v) => Text('${v.round()}/${f.matchesTotal}'),
-          ),
-        ),
+        tile('PLAYED', BoardStat('${f.matchesPlayed}/${f.matchesTotal}')),
       tile(
-        'TOP SEED',
-        Text(seed1?.number ?? '—', overflow: TextOverflow.ellipsis),
+        'PROJECTED #1',
+        Text(seed1?.number ?? '—',
+            maxLines: 1, overflow: TextOverflow.ellipsis),
         sub: seed1 == null ? null : widget.names[seed1.teamId],
       ),
       if (fav != null)
         tile(
           'TITLE ODDS',
-          _Grow(
-            value: fav.titleOdds * 100,
-            builder: (v) => Text('${v.round()}%'),
-          ),
+          BoardStat('${(fav.titleOdds * 100).round()}%'),
           sub: '#${fav.seed} ${fav.captain.number} + ${fav.partner.number}',
         ),
     ];
@@ -160,9 +146,7 @@ class _ForecastSectionState extends State<ForecastSection> {
         children: [
           Row(
             children: [
-              IconChip(
-                  icon: Icons.auto_graph_rounded,
-                  color: theme.colorScheme.primary),
+              const IconChip(icon: Icons.auto_graph_rounded),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -209,97 +193,37 @@ class _ForecastSectionState extends State<ForecastSection> {
           }),
           if (f.preSchedule) ...[
             const SizedBox(height: 12),
-            GlassChip(
-              color: theme.colorScheme.primary,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.shuffle_rounded,
-                      size: 13,
-                      color: VortexColors.onTint(
-                          context, theme.colorScheme.primary)),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      'Odds simulate random schedules of ~${f.assumedMatches} '
-                      'qualification matches each'
-                      '${widget.multiDivisionField ? ', with every division together' : ''}. '
-                      'Switches to the real schedule once it is published.',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                          color: VortexColors.onTint(
-                              context, theme.colorScheme.primary)),
-                    ),
-                  ),
-                ],
-              ),
+            _SteelNote(
+              icon: Icons.shuffle_rounded,
+              text: 'Odds simulate random schedules of ~${f.assumedMatches} '
+                  'qualification matches each'
+                  '${widget.multiDivisionField ? ', with every division together' : ''}. '
+                  'Switches to the real schedule once it is published.',
             ),
           ] else ...[
-          const SizedBox(height: 14),
-          _Grow(
-            value: progress,
-            builder: (v) => ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: v,
-                minHeight: 5,
-                backgroundColor:
-                    theme.colorScheme.primary.withValues(alpha: 0.14),
-                valueColor: AlwaysStoppedAnimation(theme.colorScheme.primary),
-              ),
+            const SizedBox(height: 14),
+            // Schedule progress: a steel gauge (amber is only for what is
+            // live or selected).
+            _Grow(
+              value: progress,
+              builder: (v) => _Bar(value: v, height: 5),
             ),
-          ),
           ],
           if (f.eliminationsPlayed > 0 && f.alliances.isNotEmpty) ...[
             const SizedBox(height: 12),
-            GlassChip(
-              color: VortexColors.warmOrange,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.flag_rounded,
-                      size: 13,
-                      color: VortexColors.onTint(
-                          context, VortexColors.warmOrange)),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      'Eliminations have begun — alliances and title odds '
-                      'below are the pre-bracket expectation.',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                          color: VortexColors.onTint(
-                              context, VortexColors.warmOrange)),
-                    ),
-                  ),
-                ],
-              ),
+            const _SteelNote(
+              icon: Icons.flag_rounded,
+              text: 'Eliminations have begun — alliances and title odds '
+                  'below are the pre-bracket expectation.',
             ),
           ],
           if (record != null && record.total > 0) ...[
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                GlassChip(
-                  color: VortexColors.live,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.verified_rounded,
-                          size: 13,
-                          color: VortexColors.onTint(context, VortexColors.live)),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Called ${record.correct} of ${record.total} matches '
-                        '(${(record.accuracy * 100).round()}%) before they were played',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                            color: VortexColors.onTint(
-                                context, VortexColors.live)),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            _SteelNote(
+              icon: Icons.verified_rounded,
+              text: 'Called ${record.correct} of ${record.total} matches '
+                  '(${(record.accuracy * 100).round()}%) before they were '
+                  'played',
             ),
           ],
         ],
@@ -341,19 +265,8 @@ class _ForecastSectionState extends State<ForecastSection> {
                     TeamIdentity(number: t.number, name: widget.names[t.teamId]),
                     const SizedBox(height: 6),
                     _Grow(
-                      index: i,
                       value: 0.12 + 0.88 * ((t.rating - minR) / span),
-                      builder: (v) => ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: v,
-                          minHeight: 4,
-                          backgroundColor:
-                              theme.colorScheme.primary.withValues(alpha: 0.12),
-                          valueColor:
-                              AlwaysStoppedAnimation(theme.colorScheme.primary),
-                        ),
-                      ),
+                      builder: (v) => _Bar(value: v, height: 4),
                     ),
                     if (t.odds != null) ...[
                       const SizedBox(height: 5),
@@ -383,11 +296,12 @@ class _ForecastSectionState extends State<ForecastSection> {
               ),
             ],
           ),
-        ).staggeredAppear(context, i + 1),
+        ),
         ),
       if (f.standings.length > _collapsedRows)
         Center(
           child: TextButton(
+            style: TextButton.styleFrom(foregroundColor: glass.textPrimary),
             onPressed: () => setState(() => _showAll = !_showAll),
             child: Text(_showAll
                 ? 'Show top $_collapsedRows'
@@ -408,29 +322,33 @@ class _ForecastSectionState extends State<ForecastSection> {
           trailing: Text('${f.alliances.length} captains',
               style: theme.textTheme.labelSmall
                   ?.copyWith(color: glass.textSecondary))),
+      // One board, a row per alliance (not a stack of cards).
       for (final (i, a) in f.alliances.indexed)
-        GlassContainer(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        GroupedRow(
+          index: i,
+          count: f.alliances.length,
+          child: GlassContainer(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           bevel: 10,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Text('Alliance ${a.seed}',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                          color: glass.textSecondary, letterSpacing: 1)),
-                  const Spacer(),
-                  _Grow(
-                    index: i,
-                    value: a.titleOdds * 100,
-                    builder: (v) => Text(
-                      '${v < 1 && v > 0 ? '<1' : v.round().toString()}% to win',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w800,
-                      ),
+                  Expanded(
+                    child: Text('ALLIANCE ${a.seed}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                            color: glass.textSecondary, letterSpacing: 1.2)),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${_pct(a.titleOdds)} TO WIN',
+                    maxLines: 1,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: glass.textPrimary,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ],
@@ -448,28 +366,20 @@ class _ForecastSectionState extends State<ForecastSection> {
                   name: widget.names[a.partner.teamId],
                   onTap: () => widget.onOpenTeam(a.partner.teamId)),
               const SizedBox(height: 10),
+              // Green belongs to the connection dot alone: strength is a
+              // letter-white gauge on the frame rule.
               _Grow(
-                index: i,
                 value: top <= 0 ? 0 : (a.strength / top).clamp(0.0, 1.0),
-                builder: (v) => ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                    value: v,
-                    minHeight: 5,
-                    backgroundColor:
-                        theme.colorScheme.primary.withValues(alpha: 0.12),
-                    valueColor:
-                        AlwaysStoppedAnimation(VortexColors.brandSecondary),
-                  ),
-                ),
+                builder: (v) => _Bar(value: v, height: 5, strong: true),
               ),
               const SizedBox(height: 4),
-              Text('Combined strength ${a.strength.toStringAsFixed(1)}',
+              Text('COMBINED STRENGTH ${a.strength.toStringAsFixed(1)}',
                   style: theme.textTheme.labelSmall
                       ?.copyWith(color: glass.textSecondary)),
             ],
           ),
-        ).staggeredAppear(context, i + 1),
+        ),
+        ),
     ];
   }
 
@@ -500,39 +410,25 @@ class _ForecastSectionState extends State<ForecastSection> {
                         '#${a.seed} ${a.captain.number}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall
+                        style: theme.textTheme.labelLarge
                             ?.copyWith(fontWeight: FontWeight.w700),
                       ),
                     ),
                     Expanded(
                       child: _Grow(
-                        index: i,
                         value: maxOdds <= 0 ? 0 : a.titleOdds / maxOdds,
-                        builder: (v) => ClipRRect(
-                          borderRadius: BorderRadius.circular(4),
-                          child: LinearProgressIndicator(
-                            value: v,
-                            minHeight: 10,
-                            backgroundColor: theme.colorScheme.primary
-                                .withValues(alpha: 0.10),
-                            valueColor: AlwaysStoppedAnimation(
-                                theme.colorScheme.primary),
-                          ),
-                        ),
+                        builder: (v) =>
+                            _Bar(value: v, height: 10, strong: i == 0),
                       ),
                     ),
                     SizedBox(
                       width: 52,
-                      child: _Grow(
-                        index: i,
-                        value: a.titleOdds * 100,
-                        builder: (v) => Text(
-                          '${v < 1 && v > 0 ? '<1' : v.round().toString()}%',
-                          textAlign: TextAlign.end,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            color: glass.textSecondary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
+                      child: Text(
+                        _pct(a.titleOdds),
+                        textAlign: TextAlign.end,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: glass.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ),
@@ -555,9 +451,11 @@ class _ForecastSectionState extends State<ForecastSection> {
     return [
       const SectionHeader('Up next'),
       for (final (i, u) in f.upcoming.indexed)
-        GlassContainer(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        GroupedRow(
+          index: i,
+          count: f.upcoming.length,
+          child: GlassContainer(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
           bevel: 10,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -576,15 +474,19 @@ class _ForecastSectionState extends State<ForecastSection> {
                 ],
               ),
               const SizedBox(height: 8),
+              // Alliances behind their 3 px rules, numbers in ink (the
+              // Alliance Rule: red/blue mark the alliance, not the text).
               Row(
                 children: [
+                  Container(
+                      width: 3, height: 16, color: VortexColors.allianceRed),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Text(teams(u.match.red!.teams),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: VortexColors.onTint(
-                                context, VortexColors.allianceRed),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                            color: glass.textPrimary,
                             fontWeight: FontWeight.w700)),
                   ),
                   const SizedBox(width: 8),
@@ -593,16 +495,17 @@ class _ForecastSectionState extends State<ForecastSection> {
                         maxLines: 1,
                         textAlign: TextAlign.end,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                            color: VortexColors.onTint(
-                                context, VortexColors.allianceBlue),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                            color: glass.textPrimary,
                             fontWeight: FontWeight.w700)),
                   ),
+                  const SizedBox(width: 6),
+                  Container(
+                      width: 3, height: 16, color: VortexColors.allianceBlue),
                 ],
               ),
               const SizedBox(height: 8),
               _Grow(
-                index: i,
                 value: u.redWinProbability,
                 builder: (p) {
                   final red = (p * 100).round().clamp(1, 99);
@@ -646,7 +549,8 @@ class _ForecastSectionState extends State<ForecastSection> {
               ),
             ],
           ),
-        ).staggeredAppear(context, i + 1),
+        ),
+        ),
     ];
   }
 
@@ -679,26 +583,92 @@ class _ForecastSectionState extends State<ForecastSection> {
 
 // ───────────────────────────── small pieces ─────────────────────────────
 
-/// Animates from 0 (or the previous value) to [value]. A changed [value] —
-/// a live refresh — glides to the new number instead of jumping. [index]
-/// staggers the entrance a little down a list. Reduce Motion: no animation.
+/// "34%", "<1%", ">99%": a probability that never rounds to an impossible 0
+/// or 100 while the outcome is open.
+String _pct(double p) {
+  if (p <= 0) return '0%';
+  if (p >= 1) return '100%';
+  if (p < 0.01) return '<1%';
+  if (p > 0.99) return '>99%';
+  return '${(p * 100).round()}%';
+}
+
+/// Grows a gauge from 0 (or its previous value) to [value]: ease-out,
+/// under 300 ms — a live refresh glides rather than jumps. Numbers never
+/// count up here; they roll on [BoardStat]. Reduce Motion: no animation.
 class _Grow extends StatelessWidget {
   final double value;
-  final int index;
   final Widget Function(double v) builder;
 
-  const _Grow({required this.value, required this.builder, this.index = 0});
+  const _Grow({required this.value, required this.builder});
 
   @override
   Widget build(BuildContext context) {
     final reduce = MediaQuery.of(context).disableAnimations;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: reduce ? value : 0, end: value),
-      duration: reduce
-          ? Duration.zero
-          : Duration(milliseconds: 650 + 45 * index.clamp(0, 12)),
+      duration: reduce ? Duration.zero : const Duration(milliseconds: 280),
       curve: Curves.easeOutCubic,
       builder: (_, v, _) => builder(v),
+    );
+  }
+}
+
+/// A flat steel gauge on the frame rule: steel-light fill, or letter white
+/// when [strong]. No amber (not live), no green (not the connection dot).
+class _Bar extends StatelessWidget {
+  final double value;
+  final double height;
+  final bool strong;
+
+  const _Bar({required this.value, required this.height, this.strong = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = GlassPalette.of(context);
+    return ClipRRect(
+      borderRadius: VortexShapes.chip,
+      child: LinearProgressIndicator(
+        value: value.clamp(0.0, 1.0),
+        minHeight: height,
+        backgroundColor: glass.border,
+        valueColor: AlwaysStoppedAnimation(
+            strong ? glass.textPrimary : glass.textSecondary),
+      ),
+    );
+  }
+}
+
+/// A steel note chip (an untinted plate with steel ink): context about the
+/// forecast, which is neither live nor selected, so never amber.
+class _SteelNote extends StatelessWidget {
+  final IconData icon;
+  final String text;
+
+  const _SteelNote({required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        borderRadius: VortexShapes.chip,
+        border: Border.all(color: glass.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: glass.textSecondary),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(text,
+                style: theme.textTheme.labelMedium
+                    ?.copyWith(color: glass.textPrimary)),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -718,8 +688,8 @@ class _RankChange extends StatelessWidget {
           style: theme.textTheme.labelMedium?.copyWith(color: glass.textSecondary));
     }
     final up = c > 0;
-    final color = VortexColors.onTint(
-        context, up ? VortexColors.live : VortexColors.alertRed);
+    // Steel, not amber/red: the arrow and ink weight carry the direction.
+    final color = up ? glass.textPrimary : glass.textSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -727,8 +697,9 @@ class _RankChange extends StatelessWidget {
             size: 13, color: color),
         const SizedBox(width: 2),
         Text('${c.abs()}',
-            style: theme.textTheme.labelMedium
-                ?.copyWith(color: color, fontWeight: FontWeight.w800)),
+            style: theme.textTheme.labelMedium?.copyWith(
+                color: color,
+                fontWeight: up ? FontWeight.w800 : FontWeight.w600)),
       ],
     );
   }
@@ -753,23 +724,25 @@ class _AllianceTeamLine extends StatelessWidget {
     final glass = GlassPalette.of(context);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: VortexShapes.droplet,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(
           children: [
+            // C / P on a steel cell (circles are reserved for the lamp and
+            // the connection dot).
             Container(
               width: 22,
               height: 22,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: theme.colorScheme.primary.withValues(alpha: 0.14),
-                shape: BoxShape.circle,
+                color: glass.fillStrong,
+                borderRadius: VortexShapes.chip,
+                border: Border.all(color: glass.border),
               ),
               child: Text(role,
                   style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w800)),
+                      color: glass.textPrimary, fontWeight: FontWeight.w800)),
             ),
             const SizedBox(width: 10),
             Expanded(child: TeamIdentity(number: team.number, name: name)),
@@ -795,14 +768,6 @@ class _OddsLine extends StatelessWidget {
 
   const _OddsLine(
       {required this.odds, required this.captainSpots, this.unrated = false});
-
-  String _pct(double p) {
-    if (p <= 0) return '0%';
-    if (p >= 1) return '100%';
-    if (p < 0.01) return '<1%';
-    if (p > 0.99) return '>99%';
-    return '${(p * 100).round()}%';
-  }
 
   @override
   Widget build(BuildContext context) {

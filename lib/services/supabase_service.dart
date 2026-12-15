@@ -1,7 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
-
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config/constants.dart';
@@ -39,13 +37,12 @@ class SupabaseService {
   ///
   /// On the MacServer every cache table is read-only for anon/authenticated
   /// (writes return `42501` by design — the server's own resync keeps them
-  /// fresh), so on the web, where nothing else could be gained, the writes
-  /// are skipped outright instead of costing a request and a console warning
-  /// each. User-owned writes (favorites, shared nets) are unaffected.
+  /// fresh), so the writes are skipped outright — on the web and on the
+  /// phone alike — instead of costing a request and a warning each.
+  /// User-owned writes (favorites, shared nets) are unaffected.
   final bool writesEnabled;
 
-  SupabaseService({this.enabled = true, bool? writesEnabled})
-      : writesEnabled = writesEnabled ?? !kIsWeb;
+  SupabaseService({this.enabled = true, this.writesEnabled = false});
 
   bool get _canWriteCache => enabled && writesEnabled;
 
@@ -855,7 +852,7 @@ class SupabaseService {
           .select()
           .eq('event_id', eventId)
           .order('id', ascending: true));
-      return _skillRunsFromRows(rows);
+      return await _skillRunsFromRows(rows);
     } catch (e) {
       log.w('getEventSkillsTyped failed: $e');
       return const [];
@@ -960,7 +957,7 @@ class SupabaseService {
             .order('score', ascending: false),
         max: limit,
       );
-      return _skillRunsFromRows(rows);
+      return await _skillRunsFromRows(rows);
     } catch (e) {
       log.w('getSeasonSkills failed: $e');
       return const [];

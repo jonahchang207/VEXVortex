@@ -28,3 +28,6 @@ ios/Flutter/ephemeral/
 # Secrets never belong in the repo (assets/api_keys.csv stays the placeholder)
 .env
 .env.*
+
+# Agent worktrees (Claude Code)
+.claude/worktrees/

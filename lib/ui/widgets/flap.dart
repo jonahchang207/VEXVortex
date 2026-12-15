@@ -38,6 +38,11 @@ class FlapText extends StatelessWidget {
   /// wordmark: it resets once when the app opens, not on every page).
   final bool introOnce;
 
+  /// Whether the cells spin up at all when first shown. Off for values that
+  /// appear as a side effect of a frequent gesture (a map pin uncovered by
+  /// zooming), where a board resetting on every pinch would be noise.
+  final bool intro;
+
   const FlapText(
     this.text, {
     super.key,
@@ -46,6 +51,7 @@ class FlapText extends StatelessWidget {
     this.ink,
     this.padLeft = true,
     this.introOnce = false,
+    this.intro = true,
   });
 
   static final _introduced = <String>{};
@@ -54,7 +60,7 @@ class FlapText extends StatelessWidget {
   Widget build(BuildContext context) {
     final chars = text.toUpperCase().split('');
     final pad = (minCells - chars.length).clamp(0, 12);
-    final intro = !introOnce || _introduced.add(text);
+    final intro = this.intro && (!introOnce || _introduced.add(text));
     final blanks = List.filled(pad, ' ');
     final cells = padLeft ? [...blanks, ...chars] : [...chars, ...blanks];
     return Semantics(
@@ -71,6 +77,20 @@ class FlapText extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Flaps in this subtree arrive already settled: for content that comes in
+/// with a container that has its own entrance, or that is swapped often
+/// enough that a spin every time would be noise. Later value changes still
+/// flip.
+class QuietFlaps extends InheritedWidget {
+  const QuietFlaps({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<QuietFlaps>() != null;
+
+  @override
+  bool updateShouldNotify(QuietFlaps oldWidget) => false;
 }
 
 class _FlapCell extends StatefulWidget {
@@ -140,7 +160,11 @@ class _FlapCellState extends State<_FlapCell> with TickerProviderStateMixin {
       final pos = Scrollable.maybeOf(context)?.position;
       return pos != null && pos.hasPixels && pos.pixels > 0;
     })();
-    if (!widget.intro || reduce || scrolled || widget.char.trim().isEmpty) {
+    if (!widget.intro ||
+        reduce ||
+        scrolled ||
+        QuietFlaps.of(context) ||
+        widget.char.trim().isEmpty) {
       return;
     }
     final sequence = _intro(widget.char, widget.index);

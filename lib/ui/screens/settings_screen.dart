@@ -42,7 +42,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settings = ref.watch(settingsProvider);
     final notifier = ref.read(settingsProvider.notifier);
     final sync = ref.watch(dataSyncProvider);
-    final team = ref.watch(myTeamProvider).value?.data;
+    final team = ref.watch(myTeamProvider).valueOrNull?.data;
     final signedIn = ref.watch(signedInProvider);
 
     return SafeArea(

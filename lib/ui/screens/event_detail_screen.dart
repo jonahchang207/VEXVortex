@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/award.dart';
@@ -15,13 +14,15 @@ import '../../models/team.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/event_stats_providers.dart';
 import '../../providers/favorites_provider.dart';
 import '../../providers/leaderboard_providers.dart';
 import '../../providers/tournament_provider.dart';
+import '../../services/advanced_stats.dart';
+import '../../services/event_stats.dart';
 import '../../services/forecast_service.dart';
 import '../../services/prediction_service.dart';
 import '../../utils/trueskill.dart';
-import '../../services/supabase_service.dart';
 import '../../services/vex_api_service.dart';
 import '../layout/breakpoints.dart';
 import '../navigation/app_nav.dart';
@@ -31,14 +32,50 @@ import '../widgets/app_title.dart';
 import '../widgets/board_motion.dart';
 import '../widgets/common.dart';
 import '../widgets/dot_mesh_background.dart';
+import '../widgets/flap.dart';
 import '../widgets/forecast_section.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/leaderboard_tile.dart';
 import '../widgets/match_tile.dart';
 import '../widgets/skeletons.dart';
+import '../widgets/stats/event_boards.dart';
 import 'auth_screen.dart';
 
-/// Detail page for any event: info, teams, skills, awards — plus the
+/// One division's loads, fetched together so the on-device engine can use
+/// every stat: rankings, matches (play order) and the event's skills runs.
+typedef _Bundle = (List<Ranking>, List<VexMatch>, List<SkillRun>);
+
+/// What one division's data was turned into, kept until the inputs change:
+/// the engine, OPR/DPR/CCWM, the forecast and honest pre-match odds. Every
+/// tab reads the same instance, so switching tabs never rebuilds the model
+/// (and the 2,000-run rank simulation behind the forecast runs once).
+class _Analysis {
+  final Object rankings, matches, priors, params, net;
+  final PredictionEngine engine;
+  final AdvancedStats advanced;
+  EventForecast? _forecast;
+  Map<int, double>? _replay;
+
+  _Analysis({
+    required this.rankings,
+    required this.matches,
+    required this.priors,
+    required this.params,
+    required this.net,
+    required this.engine,
+    required this.advanced,
+  });
+
+  bool sameInputs(Object r, Object m, Object p, Object pa, Object n) =>
+      identical(rankings, r) &&
+      identical(matches, m) &&
+      identical(priors, p) &&
+      identical(params, pa) &&
+      identical(net, n);
+}
+
+/// Detail page for any event: matches, rankings, teams, skills, awards, the
+/// forecast and an alliance-selection (PICKS) board — plus the
 /// tournament-mode entry point when the event is live today.
 ///
 /// Pass a full [event] when you have one (home, search, team events tab), or
@@ -49,8 +86,8 @@ class EventDetailScreen extends ConsumerStatefulWidget {
   final int? eventId;
 
   /// Which tab opens first: `matches`, `rankings`, `teams`, `skills`,
-  /// `awards` or `forecast` (the router passes `?tab=` through, so a link can
-  /// land straight on the forecast).
+  /// `awards`, `forecast` or `picks` (the router passes `?tab=` through, so
+  /// a link can land straight on the forecast).
   final String? initialTab;
 
   const EventDetailScreen(
@@ -71,9 +108,13 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     'skills',
     'awards',
     'forecast',
+    'picks',
   ];
+  static final _forecastIndex = _tabKeys.indexOf('forecast');
+  static final _picksIndex = _tabKeys.indexOf('picks');
+
   late final TabController _tabs = TabController(
-    length: 6,
+    length: _tabKeys.length,
     vsync: this,
     initialIndex: _openingTab(widget.event),
   );
@@ -84,12 +125,12 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
   int _openingTab(VexEvent? event) {
     final asked = _tabKeys.indexOf((widget.initialTab ?? '').toLowerCase());
     if (asked >= 0) return asked;
-    if (event != null && !event.isPast) return _tabKeys.indexOf('forecast');
+    if (event != null && !event.isPast) return _forecastIndex;
     return 0;
   }
 
   VexEvent? _event;
-  String? _loadError;
+  Object? _loadError;
   late Future<List<Team>> _teamsFuture;
   late Future<List<SkillRun>> _skillsFuture;
   late Future<List<Award>> _awardsFuture;
@@ -98,24 +139,20 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
   Division? _division;
   final _matchesByDivision = <int, Future<List<VexMatch>>>{};
   final _rankingsByDivision = <int, Future<List<Ranking>>>{};
+  final _rankBundles = <int, Future<_Bundle>>{};
+  final _analyses = <int, _Analysis>{};
+  Future<Map<int, Ranking>>? _allRankingsFuture;
+
+  // Board sorts survive refreshes and division switches.
+  RankingSort _rankSort = RankingSort.rank;
+  bool _rankReversed = false;
+  PickSort _pickSort = PickSort.score;
+  bool _pickReversed = false;
 
   List<Division> get _divisions {
     final list = [..._event!.divisions]
       ..sort((a, b) => (a.order ?? 99).compareTo(b.order ?? 99));
     return list;
-  }
-
-  /// Feeds everything this screen fetches into the shared Supabase corpus.
-  ///
-  /// Until this existed, `event_matches` was only ever written by live
-  /// Tournament Mode — so the table sat empty, and with it the on-device
-  /// TrueSkill board, the self-tuner and the net all had nothing to learn
-  /// from. Browsing an event is by far the commonest way the team touches
-  /// match data; it should count. Fire-and-forget: a cache write must never
-  /// delay or fail the screen.
-  Future<T> _feedCorpus<T>(Future<T> fetch, Future<void> Function(T) write) {
-    fetch.then(write).ignore();
-    return fetch;
   }
 
   @override
@@ -130,8 +167,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
   }
 
   /// Where this page reads from. An event running today is live data and
-  /// must come straight from the VEX API; anything else may come from the
-  /// web build's mirror-first source (identical providers on mobile).
+  /// must come straight from the server's minute-fresh cache; anything else
+  /// may come from the mirror-first source.
   VexApiService get _api {
     final e = _event;
     final live = e != null && (e.isToday || e.ongoing == true);
@@ -139,6 +176,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
   }
 
   Future<void> _hydrate() async {
+    if (_loadError != null) setState(() => _loadError = null);
     try {
       final event = await ref.read(vexApiProvider).getEvent(widget.eventId!);
       if (!mounted) return;
@@ -150,36 +188,19 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
         if (_tabs.index == 0) _tabs.index = _openingTab(event);
       });
     } catch (e) {
-      if (mounted) setState(() => _loadError = '$e');
+      if (mounted) setState(() => _loadError = e);
     }
   }
 
+  // Reads only: the server's sync daemon writes the cache tables (they are
+  // read-only for the app), so nothing here writes back.
   void _initFutures() {
     final api = _api;
-    final supabase = ref.read(supabaseServiceProvider);
     final id = _event!.id;
     _teamsFuture = api.getEventTeams(id);
     _skillsFuture = api.getEventSkills(id);
     _awardsFuture = api.getEventAwards(id);
-    _feedTeamsThenSkills(supabase).ignore();
     _division = _divisions.isNotEmpty ? _divisions.first : null;
-  }
-
-  /// Teams into the cache first, then skills — never concurrently.
-  ///
-  /// `team_skills.team_id` references `teams(id)`, and PostgREST sends an
-  /// upsert as a single statement, so one skills row naming a team this
-  /// database hasn't seen rejects every row in the batch. Firing both writes
-  /// at once therefore lost the skills half almost every time.
-  /// `docs/SUPABASE_FIX_CACHE_FKS.sql` removes the constraint outright;
-  /// ordering the writes is what makes this work in the meantime.
-  Future<void> _feedTeamsThenSkills(SupabaseService supabase) async {
-    try {
-      await supabase.upsertTeams(await _teamsFuture);
-      await supabase.upsertSkills(await _skillsFuture);
-    } catch (_) {
-      // A cache write must never surface on the screen; upsert* already logs.
-    }
   }
 
   /// Re-run every load after a failure, keeping the selected division.
@@ -189,6 +210,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
       _matchesByDivision.clear();
       _rankingsByDivision.clear();
       _rankBundles.clear();
+      _analyses.clear();
+      _allRankingsFuture = null;
+      _preScheduleFuture = null;
       _initFutures();
       if (keep != null && _divisions.any((d) => d.id == keep.id)) {
         _division = keep;
@@ -199,10 +223,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
   Future<List<VexMatch>> _matchesFor(int divisionId) =>
       _matchesByDivision.putIfAbsent(
         divisionId,
-        () => _feedCorpus(
-          _api.getDivisionMatches(_event!.id, divisionId),
-          ref.read(supabaseServiceProvider).upsertMatches,
-        ).then((m) => [...m]..sort(VexMatch.chronological)),
+        () => _api
+            .getDivisionMatches(_event!.id, divisionId)
+            .then((m) => [...m]..sort(VexMatch.chronological)),
       );
 
   Future<List<Ranking>> _rankingsFor(int divisionId) =>
@@ -211,28 +234,77 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
         () => _api.getDivisionRankings(_event!.id, divisionId),
       );
 
-  // Prediction bundle: rankings + matches + skills fetched together so the
-  // on-device engine can use every stat (TrueSkill, avg points, AP, SP,
-  // strength of schedule). Memoized per division — tab switches never
-  // refetch.
-  final _rankBundles =
-      <int, Future<(List<Ranking>, List<VexMatch>, List<SkillRun>)>>{};
-
-  Future<(List<Ranking>, List<VexMatch>, List<SkillRun>)> _rankBundleFor(
-          int d) =>
-      _rankBundles.putIfAbsent(
+  // Memoized per division — tab switches never refetch.
+  Future<_Bundle> _rankBundleFor(int d) => _rankBundles.putIfAbsent(
         d,
         () async =>
             (await _rankingsFor(d), await _matchesFor(d), await _skillsFuture),
       );
+
+  /// Every division's rankings by team (records on the Teams tab). A
+  /// division that fails just contributes nothing here.
+  Future<Map<int, Ranking>> _allRankings() => _allRankingsFuture ??= () async {
+        final lists = await Future.wait([
+          for (final d in _divisions)
+            _rankingsFor(d.id).catchError((Object _) => const <Ranking>[]),
+        ]);
+        return {
+          for (final list in lists)
+            for (final r in list) r.team.id: r,
+        };
+      }();
 
   /// Season form for this event's teams from the server; empty until it
   /// arrives (predictions are event-only meanwhile, then sharpen).
   (Map<int, TrueSkillRating>, Map<int, int>) get _priors {
     final id = _event?.id;
     if (id == null) return (const <int, TrueSkillRating>{}, const <int, int>{});
-    return ref.watch(eventPriorsProvider(id)).value ??
+    return ref.watch(eventPriorsProvider(id)).valueOrNull ??
         (const <int, TrueSkillRating>{}, const <int, int>{});
+  }
+
+  /// The division's analysis, rebuilt only when its inputs change.
+  _Analysis _analysisFor(int divisionId, _Bundle bundle) {
+    final (rankings, matches, skills) = bundle;
+    final priors = _priors;
+    final params = ref.watch(engineParamsProvider);
+    final net = ref.watch(learnedNetProvider);
+    final hit = _analyses[divisionId];
+    if (hit != null &&
+        hit.sameInputs(rankings, matches, priors.$1, params, net)) {
+      return hit;
+    }
+    return _analyses[divisionId] = _Analysis(
+      rankings: rankings,
+      matches: matches,
+      priors: priors.$1,
+      params: params,
+      net: net,
+      engine: PredictionEngine.build(
+          matches: matches,
+          skills: skills,
+          rankings: rankings,
+          priorRatings: priors.$1,
+          priorPlayed: priors.$2,
+          params: params,
+          net: net),
+      advanced: AdvancedStats.compute(matches),
+    );
+  }
+
+  EventForecast _forecastOf(_Analysis a, _Bundle bundle) =>
+      a._forecast ??= EventForecast.build(
+          engine: a.engine,
+          matches: bundle.$2,
+          rankings: bundle.$1,
+          eventId: _event!.id);
+
+  /// P(red) before each finished match, from TrueSkill that has seen only
+  /// the results before it (season form carried in) — never after.
+  Map<int, double> _replayOf(_Analysis a, _Bundle bundle) {
+    final params = ref.read(engineParamsProvider);
+    return a._replay ??= preMatchTrueSkillOdds(bundle.$2,
+        priors: _priors.$1, beta: params.beta, tau: params.tau);
   }
 
   Timer? _forecastTimer;
@@ -275,7 +347,29 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
         );
       }();
 
-  Widget _preScheduleTab({required bool multiDivision}) {
+  /// The pre-schedule forecast's gates, shared by Forecast and Picks.
+  Widget? _preScheduleGate(EventForecast forecast) {
+    if (forecast.standings.isEmpty) {
+      return const EmptyState(
+        icon: Icons.auto_graph_rounded,
+        message: 'No schedule yet, and too few registered teams to '
+            'forecast. Check back once teams register.',
+      );
+    }
+    if (!forecast.informative) {
+      return EmptyState(
+        icon: Icons.auto_graph_rounded,
+        message: 'No schedule yet, and only ${forecast.ratedTeams} of '
+            '${forecast.standings.length} registered teams have played '
+            'this season — too few to rank the field. The forecast '
+            'appears once more of them have results, or when the '
+            'schedule is published.',
+      );
+    }
+    return null;
+  }
+
+  Widget _preScheduleTab({required bool multiDivision, bool picks = false}) {
     return FutureBuilder<(EventForecast, Map<int, String>)>(
       future: _preScheduleForecast(),
       builder: (context, snap) {
@@ -288,23 +382,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               onRetry: () => setState(() => _preScheduleFuture = null));
         }
         final (forecast, names) = snap.data!;
-        if (forecast.standings.isEmpty) {
-          return const EmptyState(
-            icon: Icons.auto_graph_rounded,
-            message: 'No schedule yet, and too few registered teams to '
-                'forecast. Check back once teams register.',
-          );
-        }
-        if (!forecast.informative) {
-          return EmptyState(
-            icon: Icons.auto_graph_rounded,
-            message: 'No schedule yet, and only ${forecast.ratedTeams} of '
-                '${forecast.standings.length} registered teams have played '
-                'this season — too few to rank the field. The forecast '
-                'appears once more of them have results, or when the '
-                'schedule is published.',
-          );
-        }
+        final gate = _preScheduleGate(forecast);
+        if (gate != null) return gate;
+        if (picks) return _picksBoard(forecast, null, names, preSchedule: true);
         return ForecastSection(
           forecast: forecast,
           names: names,
@@ -323,17 +403,21 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
       _matchesByDivision.remove(divisionId);
       _rankingsByDivision.remove(divisionId);
       _rankBundles.remove(divisionId);
+      _analyses.remove(divisionId);
+      _allRankingsFuture = null;
     });
   }
 
-  /// A live event's Forecast refreshes itself once a minute while it is on
-  /// screen (the server does the same, so numbers agree across devices).
+  /// A live event's Forecast and Picks refresh themselves once a minute
+  /// while on screen (the server does the same, so numbers agree).
   void _armForecastTimer() {
     _forecastTimer ??= Timer.periodic(const Duration(seconds: 60), (_) {
       final e = _event, d = _division;
       if (!mounted || e == null || d == null) return;
       final live = e.isToday || e.ongoing == true;
-      if (live && _tabs.index == 5) _refreshDivision(d.id);
+      if (live && (_tabs.index == _forecastIndex || _tabs.index == _picksIndex)) {
+        _refreshDivision(d.id);
+      }
     });
   }
 
@@ -343,6 +427,26 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     _tabs.dispose();
     super.dispose();
   }
+
+  void _sortRankings(RankingSort s) => setState(() {
+        if (_rankSort == s) {
+          _rankReversed = !_rankReversed;
+        } else {
+          _rankSort = s;
+          _rankReversed = false;
+        }
+      });
+
+  void _sortPicks(PickSort s) => setState(() {
+        if (_pickSort == s) {
+          _pickReversed = !_pickReversed;
+        } else {
+          _pickSort = s;
+          _pickReversed = false;
+        }
+      });
+
+  int? get _myTeamId => ref.watch(myTeamProvider).valueOrNull?.data.id;
 
   @override
   Widget build(BuildContext context) {
@@ -357,9 +461,10 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
             title: const Text('Event'),
           ),
           body: _loadError != null
-              ? EmptyState(
-                  icon: Icons.wifi_off_rounded,
-                  message: 'Couldn\'t load this event.\n$_loadError',
+              ? ErrorState(
+                  error: _loadError,
+                  message: "Couldn't load this event.",
+                  onRetry: _hydrate,
                 )
               : const SkeletonList(count: 4, cards: true),
         ),
@@ -426,7 +531,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               children: [
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _header(event),
+                  child: _header(event, strip: true),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -442,145 +547,139 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     );
   }
 
-  // Hero pair: search/home cards morph into this header.
-  Widget _header(VexEvent event) {
+  // Hero pair: search/home cards morph into this header. Under Reduce
+  // Motion the flight is off (HeroMode), so the page simply appears.
+  Widget _header(VexEvent event, {bool strip = false}) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
-    return Hero(
-                  tag: 'event-${event.id}',
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: GlassContainer(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          IconChip(
-                            icon: Icons.event_rounded,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(event.dateLabel,
-                                style: theme.textTheme.titleMedium),
-                          ),
-                        ],
+    return HeroMode(
+      enabled: !MediaQuery.of(context).disableAnimations,
+      child: Hero(
+        tag: 'event-${event.id}',
+        child: Material(
+          type: MaterialType.transparency,
+          child: GlassContainer(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const IconChip(icon: Icons.event_rounded),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(event.dateLabel,
+                          style: theme.textTheme.titleMedium),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const IconChip(icon: Icons.location_on_rounded),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        event.location.display,
+                        style: theme.textTheme.bodyMedium
+                            ?.copyWith(color: glass.textSecondary),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          IconChip(
-                            icon: Icons.location_on_rounded,
-                            color: VortexColors.brandSecondary,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              event.location.display,
-                              style: theme.textTheme.bodyMedium
-                                  ?.copyWith(color: glass.textSecondary),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (event.sku.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          event.sku,
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: glass.textSecondary),
-                        ),
-                      ],
-                      if (event.isToday) ...[
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: () async {
-                              // The web watches live without an account
-                              // (see TournamentGate).
-                              if (!kIsWeb && !ref.read(signedInProvider)) {
-                                promptSignIn(context, 'Tournament Mode');
-                                return;
-                              }
-                              final ok = await ref
-                                  .read(tournamentControllerProvider)
-                                  .start(event);
-                              if (!mounted) return;
-                              if (!ok) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                        'Set your team number in Settings first.'),
-                                  ),
-                                );
-                                return;
-                              }
-                              AppNav.openTournament(context, event,
-                                  replace: true);
-                            },
-                            style: OutlinedButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 14),
-                            ),
-                            icon: const Icon(Icons.bolt_rounded),
-                            label: const Text('ENTER TOURNAMENT MODE'),
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
+                  ],
+                ),
+                if (event.sku.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    event.sku,
+                    style: theme.textTheme.labelMedium
+                        ?.copyWith(color: glass.textSecondary),
                   ),
+                ],
+                // Phone: the at-a-glance numbers as one scrolling strip.
+                if (strip) ...[
+                  const SizedBox(height: 12),
+                  _glanceStrip(event),
+                ],
+                if (event.isToday) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        // The web watches live without an account
+                        // (see TournamentGate).
+                        if (!kIsWeb && !ref.read(signedInProvider)) {
+                          promptSignIn(context, 'Tournament Mode');
+                          return;
+                        }
+                        final ok = await ref
+                            .read(tournamentControllerProvider)
+                            .start(event);
+                        if (!mounted) return;
+                        if (!ok) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                  'Set your team number in Settings first.'),
+                            ),
+                          );
+                          return;
+                        }
+                        AppNav.openTournament(context, event, replace: true);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      icon: const Icon(Icons.bolt_rounded),
+                      label: const Text('ENTER TOURNAMENT MODE'),
                     ),
                   ),
-                );
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _tabBar() {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     return GlassContainer(
-                  padding: const EdgeInsets.all(4),
-                  bevel: 12,
-                  child: TabBar(
-                    controller: _tabs,
-                    dividerHeight: 0,
-                    isScrollable: true,
-                    tabAlignment: TabAlignment.start,
-                    indicator: ShapeDecoration(
-                      color:
-                          theme.colorScheme.primary.withValues(alpha: 0.16),
-                      shape: const RoundedRectangleBorder(
-                          borderRadius: VortexShapes.chip),
-                    ),
-                    indicatorSize: TabBarIndicatorSize.tab,
-                    labelColor: theme.colorScheme.primary,
-                    unselectedLabelColor: glass.textSecondary,
-                    labelStyle: theme.textTheme.labelLarge
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                    tabs: const [
-                      Tab(text: 'Matches', height: 38),
-                      Tab(text: 'Rankings', height: 38),
-                      Tab(text: 'Teams', height: 38),
-                      Tab(text: 'Skills', height: 38),
-                      Tab(text: 'Awards', height: 38),
-                      Tab(text: 'Forecast', height: 38),
-                    ],
-                  ),
-                );
+      padding: const EdgeInsets.all(4),
+      bevel: 12,
+      child: TabBar(
+        controller: _tabs,
+        dividerHeight: 0,
+        isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        indicator: ShapeDecoration(
+          color: theme.colorScheme.primary.withValues(alpha: 0.16),
+          shape: const RoundedRectangleBorder(borderRadius: VortexShapes.chip),
+        ),
+        indicatorSize: TabBarIndicatorSize.tab,
+        labelColor: theme.colorScheme.primary,
+        unselectedLabelColor: glass.textSecondary,
+        labelStyle:
+            theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+        // 44 px: a full thumb target per tab.
+        tabs: [for (final (label, _) in _tabMeta) Tab(text: label, height: 44)],
+      ),
+    );
   }
 
   Widget _tabView() => TabBarView(
-                  controller: _tabs,
-                  children: [
-                    _matchesTab(),
-                    _rankingsTab(),
-                    _teamsTab(),
-                    _skillsTab(),
-                    _awardsTab(),
-                    _forecastTab(),
-                  ],
-                );
+        controller: _tabs,
+        children: [
+          _matchesTab(),
+          _rankingsTab(),
+          _teamsTab(),
+          _skillsTab(),
+          _awardsTab(),
+          _forecastTab(),
+          _picksTab(),
+        ],
+      );
 
   static const _tabMeta = [
     ('Matches', Icons.sports_esports_rounded),
@@ -589,6 +688,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     ('Skills', Icons.speed_rounded),
     ('Awards', Icons.military_tech_rounded),
     ('Forecast', Icons.auto_graph_rounded),
+    ('Picks', Icons.playlist_add_check_rounded),
   ];
 
   /// The section list as a vertical sidebar menu (desktop).
@@ -604,40 +704,47 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
             for (final (i, (label, icon)) in _tabMeta.indexed)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 1),
-                child: Material(
-                  color: _tabs.index == i
-                      ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                      : Colors.transparent,
-                  shape: const RoundedRectangleBorder(
-                      borderRadius: VortexShapes.chip),
-                  child: InkWell(
-                    customBorder: const RoundedRectangleBorder(
+                child: Semantics(
+                  button: true,
+                  selected: _tabs.index == i,
+                  child: Material(
+                    color: _tabs.index == i
+                        ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                        : Colors.transparent,
+                    shape: const RoundedRectangleBorder(
                         borderRadius: VortexShapes.chip),
-                    onTap: () => _tabs.animateTo(i),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 11),
-                      child: Row(
-                        children: [
-                          Icon(icon,
-                              size: 19,
-                              color: _tabs.index == i
-                                  ? theme.colorScheme.primary
-                                  : glass.textSecondary),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(label,
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  fontWeight: _tabs.index == i
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
+                    child: InkWell(
+                      customBorder: const RoundedRectangleBorder(
+                          borderRadius: VortexShapes.chip),
+                      onTap: () => _tabs.animateTo(i),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 44),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          child: Row(
+                            children: [
+                              Icon(icon,
+                                  size: 19,
                                   color: _tabs.index == i
-                                      ? VortexColors.onTint(
-                                          context, theme.colorScheme.primary)
-                                      : null,
-                                )),
+                                      ? theme.colorScheme.primary
+                                      : glass.textSecondary),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(label.toUpperCase(),
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      fontWeight: _tabs.index == i
+                                          ? FontWeight.w700
+                                          : FontWeight.w600,
+                                      color: _tabs.index == i
+                                          ? VortexColors.onTint(context,
+                                              theme.colorScheme.primary)
+                                          : glass.textPrimary,
+                                    )),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -649,110 +756,218 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     );
   }
 
-  /// At a glance: status, field size, schedule progress, top seed, and how
-  /// the model has done here: the numbers you would otherwise open four
-  /// tabs for.
+  // ───────────────────────────── at a glance ─────────────────────────────
+
+  /// The numbers you would otherwise open four tabs for: status, field,
+  /// schedule progress by round, top seed, high and average winning score,
+  /// the skills leader, toss-ups still to play, and how the model has done.
+  List<_Fact> _facts(
+    VexEvent event, {
+    List<Team>? teams,
+    _Bundle? bundle,
+    bool loading = false,
+  }) {
+    final now = DateTime.now();
+    final live = event.isToday || event.ongoing == true;
+    final String status;
+    if (live) {
+      status = 'LIVE NOW';
+    } else if (event.start != null && event.start!.isAfter(now)) {
+      final days = event.start!.difference(now).inHours / 24;
+      status = days < 1 ? 'TOMORROW' : 'IN ${days.ceil()} DAYS';
+    } else {
+      status = 'FINISHED';
+    }
+    final record = ref.watch(eventModelRecordProvider(event.id)).valueOrNull;
+    final facts = <_Fact>[
+      _Fact('STATUS', status, lit: live),
+      if ((event.level ?? '').isNotEmpty)
+        _Fact('LEVEL', event.level!.toUpperCase()),
+      _Fact(
+          'TEAMS',
+          teams == null
+              ? '…'
+              : '${teams.where((t) => t.registered != false).length}',
+          numeric: true),
+      if (_divisions.length > 1)
+        _Fact('DIVISIONS', '${_divisions.length}', numeric: true),
+    ];
+    if (_division != null) {
+      if (bundle == null) {
+        facts.add(_Fact('QUALIFICATIONS', loading ? '…' : '—'));
+      } else {
+        final (rankings, matches, skills) = bundle;
+        final analysis = matches.isEmpty && rankings.isEmpty
+            ? null
+            : _analysisFor(_division!.id, bundle);
+        final predict = analysis != null && analysis.engine.hasSignal;
+        final glance = EventGlance.compute(
+          matches: matches,
+          skills: skills,
+          rankings: rankings,
+          redWinProbability:
+              predict ? analysis.engine.redWinProbability : null,
+        );
+        if (glance.rounds.isEmpty) {
+          facts.add(const _Fact('QUALIFICATIONS', 'NOT SCHEDULED'));
+        }
+        for (final r in glance.rounds) {
+          facts.add(_Fact(r.label.toUpperCase(), '${r.played}/${r.total}',
+              numeric: true));
+        }
+        final played = matches.any((m) => m.hasResult);
+        final top = rankings.isEmpty
+            ? null
+            : rankings.reduce((a, b) => a.rank <= b.rank ? a : b);
+        if (top != null && played) _addText(facts, 'RANKED #1', top.team.name);
+        if (glance.highScore != null) {
+          facts.add(_Fact('HIGH SCORE', '${glance.highScore}', numeric: true));
+        }
+        if (glance.averageWinningScore != null) {
+          facts.add(_Fact('AVG WINNING SCORE',
+              glance.averageWinningScore!.toStringAsFixed(0),
+              numeric: true));
+        }
+        final leader = glance.skillsLeader;
+        if (leader != null) {
+          _addText(facts, 'SKILLS LEADER',
+              '${leader.team.name} · ${leader.combined}');
+        }
+        if (predict && matches.any((m) => !m.hasResult)) {
+          facts.add(_Fact('TOSS-UPS AHEAD', '${glance.tossUps}',
+              numeric: true,
+              hint: 'Unplayed matches the model calls within 40–60%'));
+        }
+      }
+    }
+    if (record != null && record.total > 0) {
+      facts.add(_Fact('MODEL CALLED',
+          '${record.correct}/${record.total} (${(record.accuracy * 100).round()}%)',
+          hint: 'Frozen pre-match predictions, scored on decided '
+              'qualification matches'));
+    }
+    return facts;
+  }
+
+  static void _addText(List<_Fact> facts, String label, String value) =>
+      facts.add(_Fact(label, value));
+
+  /// Builds [render] from the glance facts as the event's loads land.
+  Widget _glanceBuilder(VexEvent event, Widget Function(List<_Fact>) render) {
+    final division = _division;
+    return FutureBuilder<List<Team>>(
+      future: _teamsFuture,
+      builder: (context, teamsSnap) {
+        if (division == null) {
+          return render(_facts(event, teams: teamsSnap.data));
+        }
+        return FutureBuilder<_Bundle>(
+          future: _rankBundleFor(division.id),
+          builder: (context, snap) => render(_facts(event,
+              teams: teamsSnap.data,
+              bundle: snap.data,
+              loading: snap.connectionState != ConnectionState.done)),
+        );
+      },
+    );
+  }
+
+  /// At a glance (desktop sidebar panel).
   Widget _glance(VexEvent event) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
-    final division = _division;
-    final record = ref.watch(eventModelRecordProvider(event.id)).value;
-
-    Widget row(IconData icon, String label, Widget value) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
-            children: [
-              Icon(icon, size: 17, color: glass.textSecondary),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(label,
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: glass.textSecondary)),
-              ),
-              DefaultTextStyle.merge(
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-                child: value,
-              ),
-            ],
-          ),
-        );
-
-    final now = DateTime.now();
-    final String status;
-    if (event.isToday || event.ongoing == true) {
-      status = 'Live now';
-    } else if (event.start != null && event.start!.isAfter(now)) {
-      final days = event.start!.difference(now).inHours / 24;
-      status = days < 1 ? 'Starts tomorrow' : 'In ${days.ceil()} days';
-    } else {
-      status = 'Finished';
-    }
-
     return GlassContainer(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('At a glance',
-              style: theme.textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w800)),
-          const SizedBox(height: 6),
-          row(Icons.schedule_rounded, 'Status', BoardStat(status)),
-          if ((event.level ?? '').isNotEmpty)
-            row(Icons.workspace_premium_rounded, 'Level', BoardStat(event.level!)),
-          row(
-            Icons.groups_rounded,
-            'Teams',
-            FutureBuilder<List<Team>>(
-              future: _teamsFuture,
-              builder: (_, snap) => BoardStat(snap.hasData
-                  ? '${snap.data!.where((t) => t.registered != false).length}'
-                  : '…'),
-            ),
-          ),
-          if (_divisions.length > 1)
-            row(Icons.account_tree_rounded, 'Divisions',
-                BoardStat('${_divisions.length}')),
-          if (division != null)
-            FutureBuilder<(List<Ranking>, List<VexMatch>, List<SkillRun>)>(
-              future: _rankBundleFor(division.id),
-              builder: (_, snap) {
-                final (rankings, matches, _) = snap.data ??
-                    (const <Ranking>[], const <VexMatch>[], const <SkillRun>[]);
-                final quals = matches.where((m) => m.round == 2).toList();
-                final played = quals.where((m) => m.hasResult).length;
-                final top = rankings.isEmpty
-                    ? null
-                    : rankings.reduce((a, b) => a.rank <= b.rank ? a : b);
-                return Column(
-                  children: [
-                    row(
-                      Icons.sports_esports_rounded,
-                      'Qualifications',
-                      Text(!snap.hasData
-                          ? '…'
-                          : quals.isEmpty
-                              ? 'not scheduled'
-                              : '$played / ${quals.length}'),
-                    ),
-                    if (top != null && played > 0)
-                      row(Icons.star_rounded, 'Top seed',
-                          Text(top.team.name)),
-                  ],
-                );
-              },
-            ),
-          if (record != null && record.total > 0)
-            row(
-              Icons.verified_rounded,
-              'Model called',
-              Text('${record.correct}/${record.total} '
-                  '(${(record.accuracy * 100).round()}%)'),
-            ),
-        ],
+      child: _glanceBuilder(
+        event,
+        (facts) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('AT A GLANCE',
+                style: theme.textTheme.labelLarge?.copyWith(
+                    letterSpacing: 1.8, color: glass.textSecondary)),
+            const SizedBox(height: 6),
+            for (final f in facts)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: webTooltip(
+                  f.hint ?? f.label,
+                  Row(
+                    children: [
+                      Text(f.label,
+                          style: theme.textTheme.labelMedium
+                              ?.copyWith(color: glass.textSecondary)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _factValue(f, alignEnd: true)),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
+
+  /// At a glance on a phone: one horizontally scrolling strip of figures.
+  Widget _glanceStrip(VexEvent event) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    return _glanceBuilder(
+      event,
+      (facts) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final (i, f) in facts.indexed) ...[
+              if (i > 0) const SizedBox(width: 18),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _factValue(f),
+                    Text(f.label,
+                        maxLines: 1,
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: glass.textSecondary)),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _factValue(_Fact f, {bool alignEnd = false}) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final style = theme.textTheme.titleSmall?.copyWith(
+      fontWeight: FontWeight.w700,
+      color: f.lit ? theme.colorScheme.primary : glass.textPrimary,
+    );
+    final align = alignEnd ? TextAlign.end : TextAlign.start;
+    final Widget text = f.numeric
+        ? BoardStat(f.value, style: style, textAlign: align)
+        : Text(f.value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: align,
+            style: style);
+    if (!f.lit) return text;
+    // Live: the lamp beside the lit word.
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment:
+          alignEnd ? MainAxisAlignment.end : MainAxisAlignment.start,
+      children: [const Lamp(size: 8), const SizedBox(width: 6), text],
+    );
+  }
+
+  // ───────────────────────────── forecast ─────────────────────────────
 
   Widget _forecastTab() {
     final division = _division;
@@ -777,7 +992,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
       children: [
         _divisionPicker(),
         Expanded(
-          child: FutureBuilder<(List<Ranking>, List<VexMatch>, List<SkillRun>)>(
+          child: FutureBuilder<_Bundle>(
             future: _rankBundleFor(division.id),
             builder: (context, snap) {
               if (snap.connectionState != ConnectionState.done) {
@@ -786,9 +1001,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               if (snap.hasError) {
                 return ErrorState(error: snap.error, onRetry: _retry);
               }
-              final (rankings, matches, skills) = snap.data ??
-                  (const <Ranking>[], const <VexMatch>[], const <SkillRun>[]);
-              if (matches.isEmpty) {
+              final bundle = snap.data!;
+              if (bundle.$2.isEmpty) {
                 // No schedule yet: rank the registered field by season form
                 // until the real schedule (and then results) take over.
                 if (!event.isPast) {
@@ -800,40 +1014,16 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                   message: 'This division has no match data to forecast from.',
                 );
               }
-              final engine = PredictionEngine.build(
-                  matches: matches,
-                  skills: skills,
-                  rankings: rankings,
-                  priorRatings: _priors.$1,
-                  priorPlayed: _priors.$2,
-                  params: ref.watch(engineParamsProvider),
-                  net: ref.watch(learnedNetProvider));
-              if (!engine.hasSignal) {
-                return const EmptyState(
-                  icon: Icons.auto_graph_rounded,
-                  message: 'Not enough data to forecast yet — it needs skills '
-                      'scores or a few match results.',
-                );
-              }
-              final forecast = EventForecast.build(
-                  engine: engine,
-                  matches: matches,
-                  rankings: rankings,
-                  eventId: event.id);
-              if (!forecast.informative) {
-                return const EmptyState(
-                  icon: Icons.auto_graph_rounded,
-                  message: 'Too early to forecast. The schedule alone says '
-                      'nothing about who is strong — predictions begin once '
-                      'there are skills scores or about ten match results.',
-                );
-              }
+              final gate = _forecastGate(bundle, division.id);
+              if (gate.$1 != null) return gate.$1!;
+              final forecast = gate.$2!;
               final names = ref
                       .watch(teamNamesProvider(teamNamesKey(
                           forecast.standings.map((t) => t.teamId))))
-                      .value ??
+                      .valueOrNull ??
                   const <int, String>{};
-              final record = ref.watch(eventModelRecordProvider(event.id)).value;
+              final record =
+                  ref.watch(eventModelRecordProvider(event.id)).valueOrNull;
               return ForecastSection(
                 forecast: forecast,
                 names: names,
@@ -849,8 +1039,135 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     );
   }
 
+  /// The scheduled forecast, or the empty state saying why there is none.
+  (Widget?, EventForecast?) _forecastGate(_Bundle bundle, int divisionId) {
+    final analysis = _analysisFor(divisionId, bundle);
+    if (!analysis.engine.hasSignal) {
+      return (
+        const EmptyState(
+          icon: Icons.auto_graph_rounded,
+          message: 'Not enough data to forecast yet — it needs skills '
+              'scores or a few match results.',
+        ),
+        null,
+      );
+    }
+    final forecast = _forecastOf(analysis, bundle);
+    if (!forecast.informative) {
+      return (
+        const EmptyState(
+          icon: Icons.auto_graph_rounded,
+          message: 'Too early to forecast. The schedule alone says '
+              'nothing about who is strong — predictions begin once '
+              'there are skills scores or about ten match results.',
+        ),
+        null,
+      );
+    }
+    return (null, forecast);
+  }
+
+  // ───────────────────────────── picks ─────────────────────────────
+
+  Widget _picksTab() {
+    final division = _division;
+    final event = _event;
+    if (event == null) return const SizedBox.shrink();
+    if (division == null) {
+      return event.isPast
+          ? const EmptyState(
+              icon: Icons.playlist_add_check_rounded,
+              message: 'This event has no match data to scout from.',
+            )
+          : _preScheduleTab(multiDivision: false, picks: true);
+    }
+    _armForecastTimer();
+    return Column(
+      children: [
+        _divisionPicker(),
+        Expanded(
+          child: FutureBuilder<_Bundle>(
+            future: _rankBundleFor(division.id),
+            builder: (context, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const SkeletonList(count: 8);
+              }
+              if (snap.hasError) {
+                return ErrorState(error: snap.error, onRetry: _retry);
+              }
+              final bundle = snap.data!;
+              if (bundle.$2.isEmpty) {
+                if (!event.isPast) {
+                  return _preScheduleTab(
+                      multiDivision: _divisions.length > 1, picks: true);
+                }
+                return const EmptyState(
+                  icon: Icons.playlist_add_check_rounded,
+                  message: 'This division has no match data to scout from.',
+                );
+              }
+              final gate = _forecastGate(bundle, division.id);
+              if (gate.$1 != null) return gate.$1!;
+              final forecast = gate.$2!;
+              final names = ref
+                      .watch(teamNamesProvider(teamNamesKey(
+                          forecast.standings.map((t) => t.teamId))))
+                      .valueOrNull ??
+                  const <int, String>{};
+              return _picksBoard(
+                  forecast, _analysisFor(division.id, bundle).advanced, names,
+                  skills: bundle.$3);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _picksBoard(
+    EventForecast forecast,
+    AdvancedStats? advanced,
+    Map<int, String> names, {
+    List<SkillRun>? skills,
+    bool preSchedule = false,
+  }) {
+    Widget board(List<SkillRun> runs) {
+      final rows = PickRow.build(
+        forecast: forecast,
+        advanced: advanced ?? const AdvancedStats({}),
+        skills: SkillsStanding.fromRuns(runs),
+      );
+      return PicksBoard(
+        rows: rows,
+        sort: _pickSort,
+        reversed: _pickReversed,
+        onSort: _sortPicks,
+        names: names,
+        myTeamId: _myTeamId,
+        onOpenTeam: (id) => _openTeam(teamId: id),
+        top: [
+          _BoardCaption(
+            'ALLIANCE SELECTION',
+            trailing: '${rows.length} TEAMS',
+            note: preSchedule
+                ? 'No schedule yet: ranked by season form, so OPR and CCWM '
+                    'are blank until results come in.'
+                : null,
+          ),
+        ],
+      );
+    }
+
+    if (skills != null) return board(skills);
+    return FutureBuilder<List<SkillRun>>(
+      future: _skillsFuture,
+      builder: (context, snap) => board(snap.data ?? const []),
+    );
+  }
+
   /// Horizontal division chips, shown only for multi-division events
-  /// (Worlds, large Signature events).
+  /// (Worlds, large Signature events). Each chip keeps its 30 px plate but
+  /// takes a 44 px tall touch area.
   Widget _divisionPicker() {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
@@ -858,27 +1175,32 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     if (divisions.length <= 1) return const SizedBox.shrink();
 
     return SizedBox(
-      height: 40,
-      child: ListView.separated(
+      height: 52,
+      child: ListView.builder(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+        padding: const EdgeInsets.fromLTRB(16, 4, 12, 0),
         itemCount: divisions.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, i) {
           final d = divisions[i];
           final isSelected = d.id == _division?.id;
-          return TapTarget(
-            onTap: () => setState(() => _division = d),
-            child: GlassChip(
-              // Plain colour — GlassChip applies its own 15% tint.
-              color: isSelected ? theme.colorScheme.primary : null,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              child: Text(
-                d.name.toUpperCase(),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  letterSpacing: 1.1,
-                  color: isSelected ? null : glass.textSecondary,
+          // Centred: the chip keeps its own height inside the 44 px target.
+          return Center(
+            child: TapTarget(
+              onTap: () => setState(() => _division = d),
+              semanticLabel: '${d.name} division',
+              selected: isSelected,
+              hitPadding: const EdgeInsets.fromLTRB(0, 7, 8, 7),
+              child: GlassChip(
+                // Plain colour — GlassChip applies its own 15% tint.
+                color: isSelected ? theme.colorScheme.primary : null,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                child: Text(
+                  d.name.toUpperCase(),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    letterSpacing: 1.1,
+                    color: isSelected ? null : glass.textSecondary,
+                  ),
                 ),
               ),
             ),
@@ -888,20 +1210,26 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     );
   }
 
+  // ───────────────────────────── matches ─────────────────────────────
+
   Widget _matchesTab() {
     final division = _division;
-    if (division == null) {
+    final event = _event;
+    if (division == null || event == null) {
       return const EmptyState(
         icon: Icons.sports_esports_rounded,
         message: 'No match schedule published for this event yet.',
       );
     }
-    final myTeamId = ref.watch(myTeamProvider).value?.data.id;
+    final myTeamId = _myTeamId;
+    final serverPre =
+        ref.watch(eventPreMatchOddsProvider(event.id)).valueOrNull ??
+            const <int, double>{};
     return Column(
       children: [
         _divisionPicker(),
         Expanded(
-          child: FutureBuilder<(List<Ranking>, List<VexMatch>, List<SkillRun>)>(
+          child: FutureBuilder<_Bundle>(
             future: _rankBundleFor(division.id),
             builder: (context, snap) {
               if (snap.connectionState != ConnectionState.done) {
@@ -910,28 +1238,37 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               if (snap.hasError) {
                 return ErrorState(error: snap.error, onRetry: _retry);
               }
-              final (rankings, matches, skills) = snap.data ??
-                  (const <Ranking>[], const <VexMatch>[], const <SkillRun>[]);
+              final bundle = snap.data!;
+              final matches = bundle.$2;
               if (matches.isEmpty) {
                 return const EmptyState(
                   icon: Icons.sports_esports_rounded,
                   message: 'No matches in this division yet.',
                 );
               }
-              final engine = PredictionEngine.build(
-                  matches: matches,
-                  skills: skills,
-                  rankings: rankings,
-                  priorRatings: _priors.$1,
-                  priorPlayed: _priors.$2,
-                  params: ref.watch(engineParamsProvider),
-                  net: ref.watch(learnedNetProvider));
+              final analysis = _analysisFor(division.id, bundle);
+              final engine = analysis.engine;
               final predict = engine.hasSignal;
+
+              // Upsets are judged on PRE-match odds only: the server's frozen
+              // prediction when it has one, else a TrueSkill replay that has
+              // seen only the results before each match.
+              final replay = _replayOf(analysis, bundle);
+              final pre = <int, double>{...replay, ...serverPre};
+              final upsets = findUpsets(matches, pre);
+              final fromServer = upsets.keys
+                  .where((id) => serverPre.containsKey(id))
+                  .length;
+
               Widget tile(VexMatch m) => MatchTile(
                     match: m,
                     myTeamId: myTeamId,
                     redWinProbability:
-                        predict ? engine.redWinProbability(m) : null,
+                        predict && !m.hasResult ? engine.redWinProbability(m) : null,
+                    upsetWinnerOdds: upsets[m.id],
+                    upsetSource: serverPre.containsKey(m.id)
+                        ? "the server's frozen pre-match prediction"
+                        : 'TrueSkill from the results before it',
                   );
               // The board leads with what is on the field and what is next
               // (play order); results follow, newest first. A finished
@@ -943,71 +1280,55 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               final results = live ? done.reversed.toList() : done;
               final quals = [for (final m in matches) if (m.round == 2) m];
               final qualsPlayed = quals.where((m) => m.hasResult).length;
-              final theme = Theme.of(context);
-              final glass = GlassPalette.of(context);
+              final upsetNote = upsets.isEmpty
+                  ? null
+                  : '${upsets.length} UPSET${upsets.length == 1 ? '' : 'S'}';
               return LayoutBuilder(builder: (context, constraints) {
-                final wide = constraints.maxWidth >= 600;
-                Widget caption(String text, [String? trailing]) {
-                  final title = Text(text,
-                      style: theme.textTheme.labelLarge?.copyWith(
-                          letterSpacing: 1.8, color: glass.textSecondary));
-                  final count = trailing == null
-                      ? null
-                      : Text(trailing,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                              letterSpacing: 1.4, color: glass.textPrimary));
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 20, 4, 10),
-                    // Phone: the count goes under the title instead of
-                    // crowding it on one line.
-                    child: wide
-                        ? Row(children: [Expanded(child: title), ?count])
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              title,
-                              if (count != null) ...[
-                                const SizedBox(height: 4),
-                                count,
-                              ],
-                            ],
-                          ),
-                  );
-                }
-
+                final wide = MatchTile.wideIn(constraints.maxWidth);
                 return ListView(
                   padding: EdgeInsets.fromLTRB(
                       16, 0, 16, scrollEndPadding(context)),
                   children: [
-                    caption(
+                    _BoardCaption(
                       next.isEmpty
                           ? 'RESULTS'
                           : done.isEmpty
                               ? 'SCHEDULE'
                               : 'ON FIELD & UP NEXT',
-                      quals.isEmpty
-                          ? null
-                          : 'QUALIFICATIONS · $qualsPlayed / ${quals.length} PLAYED',
+                      trailing: [
+                        if (quals.isNotEmpty)
+                          'QUALIFICATIONS · $qualsPlayed / ${quals.length} PLAYED',
+                        if (next.isEmpty) ?upsetNote,
+                      ].join(' · '),
                     ),
                     if (wide) MatchTile.header(context),
                     GroupedColumn(children: [
                       for (final m in next.isEmpty ? results : next) tile(m),
                     ]),
                     if (live) ...[
-                      caption('RESULTS · NEWEST FIRST'),
+                      _BoardCaption('RESULTS · NEWEST FIRST',
+                          trailing: upsetNote ?? ''),
                       if (wide) MatchTile.header(context),
                       GroupedColumn(
                           children: [for (final m in results) tile(m)]),
                     ],
+                    if (upsets.isNotEmpty)
+                      _Footnote(
+                        'UPSET: the winner had under a 35% chance before the '
+                        'match. '
+                        '${fromServer == upsets.length ? 'Judged on the server\'s frozen pre-match predictions.' : fromServer == 0 ? 'Judged on TrueSkill rebuilt from only the results before each match (the server has no frozen prediction for these), a plainer model than the live odds.' : 'Judged on the server\'s frozen pre-match predictions where it has them, otherwise on TrueSkill rebuilt from only the results before each match.'}',
+                      ),
                   ],
                 );
-              }).animate().fadeIn(duration: 200.ms);
+              });
             },
           ),
         ),
       ],
     );
   }
+
+  // ───────────────────────────── rankings ─────────────────────────────
 
   Widget _rankingsTab() {
     final division = _division;
@@ -1017,12 +1338,12 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
         message: 'No rankings published for this event yet.',
       );
     }
-    final myTeamId = ref.watch(myTeamProvider).value?.data.id;
+    final myTeamId = _myTeamId;
     return Column(
       children: [
         _divisionPicker(),
         Expanded(
-          child: FutureBuilder<(List<Ranking>, List<VexMatch>, List<SkillRun>)>(
+          child: FutureBuilder<_Bundle>(
             future: _rankBundleFor(division.id),
             builder: (context, snap) {
               if (snap.connectionState != ConnectionState.done) {
@@ -1031,10 +1352,8 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               if (snap.hasError) {
                 return ErrorState(error: snap.error, onRetry: _retry);
               }
-              final (rawRankings, matches, skills) = snap.data ??
-                  (const <Ranking>[], const <VexMatch>[], const <SkillRun>[]);
-              final rankings = rawRankings.toList()
-                ..sort((a, b) => a.rank.compareTo(b.rank));
+              final bundle = snap.data!;
+              final (rankings, matches, _) = bundle;
               if (rankings.isEmpty) {
                 return const EmptyState(
                   icon: Icons.format_list_numbered_rounded,
@@ -1043,34 +1362,45 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                       'qualification matches begin.',
                 );
               }
-              final engine = PredictionEngine.build(
-                  matches: matches,
-                  skills: skills,
-                  rankings: rankings,
-                  priorRatings: _priors.$1,
-                  priorPlayed: _priors.$2,
-                  params: ref.watch(engineParamsProvider),
-                  net: ref.watch(learnedNetProvider));
+              final analysis = _analysisFor(division.id, bundle);
+              final engine = analysis.engine;
               final projected = engine.hasSignal
                   ? engine.projectedRankByTeam(
                       matches: matches, rankings: rankings)
                   : const <int, int>{};
+              final rows = RankingRow.assemble(
+                rankings: rankings,
+                advanced: analysis.advanced,
+                trueSkill: {
+                  for (final r in rankings)
+                    r.team.id: engine.trueSkillOf(r.team.id),
+                },
+                projected: projected,
+              );
               final names = ref
                       .watch(teamNamesProvider(
                           teamNamesKey(rankings.map((r) => r.team.id))))
-                      .value ??
+                      .valueOrNull ??
                   const <int, String>{};
-              return ListView.builder(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-                itemCount: rankings.length,
-                itemBuilder: grouped(rankings.length, (context, i) => RankingTile(
-                  ranking: rankings[i],
-                  teamName: names[rankings[i].team.id],
-                  highlighted: rankings[i].team.id == myTeamId,
-                  projectedRank: projected[rankings[i].team.id],
-                  onTap: () => _openTeam(teamId: rankings[i].team.id),
-                )),
-              ).animate().fadeIn(duration: 200.ms);
+              final quals = matches.where((m) => m.round == 2).toList();
+              return RankingStatsBoard(
+                rows: rows,
+                sort: _rankSort,
+                reversed: _rankReversed,
+                onSort: _sortRankings,
+                names: names,
+                myTeamId: myTeamId,
+                onOpenTeam: (id) => _openTeam(teamId: id),
+                top: [
+                  _BoardCaption(
+                    'QUALIFICATION STANDINGS',
+                    trailing: quals.isEmpty
+                        ? '${rankings.length} TEAMS'
+                        : '${quals.where((m) => m.hasResult).length} / '
+                            '${quals.length} PLAYED',
+                  ),
+                ],
+              );
             },
           ),
         ),
@@ -1084,9 +1414,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     AppNav.openTeam(context, team: team, teamId: teamId);
   }
 
+  // ───────────────────────────── teams ─────────────────────────────
+
   Widget _teamsTab() {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
     return FutureBuilder<List<Team>>(
       future: _teamsFuture,
       builder: (context, snap) {
@@ -1103,85 +1433,204 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
             message: 'No team list available for this event.',
           );
         }
-        return ListView.builder(
-          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-          itemCount: teams.length,
-          itemBuilder: grouped(teams.length, (context, i) {
-            final t = teams[i];
-            return GlassContainer(
-              onTap: () => _openTeam(team: t),
-              margin: const EdgeInsets.only(bottom: 8),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              bevel: 10,
-              child: LayoutBuilder(builder: (context, constraints) {
-                // Desktop: organisation, full location and grade inline.
-                final wide = constraints.maxWidth >= Breakpoints.wideRow;
-                final secondary = theme.textTheme.bodySmall
-                    ?.copyWith(color: glass.textSecondary);
-                return Row(
-                  children: [
-                    SizedBox(
-                      width: wide ? 96 : 74,
-                      child: Text(t.number,
-                          style: theme.textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700)),
-                    ),
-                    Expanded(
-                      flex: 3,
-                      child: Text(
-                        t.teamName ?? '—',
-                        style: theme.textTheme.bodyMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (wide) ...[
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          t.organization ?? '',
-                          style: secondary,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          t.location.display,
-                          style: secondary,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      SizedBox(
-                        width: 104,
-                        child: Text(
-                          t.grade ?? '',
-                          style: secondary,
-                          textAlign: TextAlign.end,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ] else if (t.location.city != null)
-                      Text(
-                        t.location.city!,
-                        style: secondary,
-                      ),
-                    const SizedBox(width: 6),
-                    Icon(Icons.chevron_right_rounded,
-                        size: 18, color: glass.textSecondary),
-                  ],
-                );
-              }),
-            );
-          }),
+        final event = _event!;
+        final ids = [for (final t in teams) t.id];
+        // Season TrueSkill from the leaderboard; until (or unless) it
+        // answers, the ratings carried into this event.
+        final season = ref
+                .watch(eventFieldRatingsProvider(
+                    (event.season.id, teamNamesKey(ids))))
+                .valueOrNull ??
+            const <int, TrueSkillRating>{};
+        final carried = _priors.$1;
+        final ratings = <int, TrueSkillRating>{
+          for (final id in ids) id: ?(season[id] ?? carried[id]),
+        };
+        final fieldRank = fieldRanks(ratings);
+        return FutureBuilder<Map<int, Ranking>>(
+          future: _allRankings(),
+          builder: (context, rankSnap) {
+            final records = rankSnap.data ?? const <int, Ranking>{};
+            return LayoutBuilder(builder: (context, box) {
+              final wide = box.maxWidth - 32 - 8 - 28 >= Breakpoints.wideRow;
+              return ListView.builder(
+                padding: EdgeInsets.fromLTRB(
+                    16, 12, 16, scrollEndPadding(context)),
+                itemCount: teams.length + 2,
+                itemBuilder: (context, i) {
+                  if (i == 0) {
+                    return _BoardCaption('REGISTERED TEAMS',
+                        trailing: ratings.isEmpty
+                            ? '${teams.length} TEAMS'
+                            : '${ratings.length} OF ${teams.length} RATED');
+                  }
+                  if (i == 1) {
+                    return wide ? _teamsHeader() : const SizedBox.shrink();
+                  }
+                  final j = i - 2;
+                  final t = teams[j];
+                  return GroupedRow(
+                    index: j,
+                    count: teams.length,
+                    child: _teamRow(t,
+                        wide: wide,
+                        rating: ratings[t.id],
+                        fieldRank: fieldRank[t.id],
+                        fieldSize: ratings.length,
+                        record: records[t.id]),
+                  );
+                },
+              );
+            });
+          },
         );
       },
     );
   }
+
+  static const double _numberWide = 96, _recW = 64, _tsW = 56, _fieldW = 64;
+
+  Widget _teamsHeader() {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final style = theme.textTheme.labelSmall
+        ?.copyWith(letterSpacing: 1.6, color: glass.textSecondary);
+    Widget end(String s, double w) =>
+        SizedBox(width: w, child: Text(s, textAlign: TextAlign.end, style: style));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+      child: Row(
+        children: [
+          SizedBox(width: _numberWide, child: Text('TEAM', style: style)),
+          Expanded(flex: 3, child: Text('NAME', style: style)),
+          Expanded(flex: 3, child: Text('ORGANISATION', style: style)),
+          Expanded(flex: 3, child: Text('LOCATION', style: style)),
+          end('W-L-T', _recW),
+          end('TS', _tsW),
+          end('FIELD', _fieldW),
+          const SizedBox(width: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _teamRow(
+    Team t, {
+    required bool wide,
+    TrueSkillRating? rating,
+    int? fieldRank,
+    int fieldSize = 0,
+    Ranking? record,
+  }) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final secondary =
+        theme.textTheme.bodySmall?.copyWith(color: glass.textSecondary);
+    final figure = theme.textTheme.titleSmall?.copyWith(
+        fontWeight: FontWeight.w600,
+        fontFeatures: const [FontFeature.tabularFigures()]);
+    final ts = rating?.conservative.toStringAsFixed(1) ?? '—';
+    final field = fieldRank == null ? '—' : '#$fieldRank';
+    Widget end(String s, double w) => SizedBox(
+        width: w,
+        child: Text(s,
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            style: figure?.copyWith(
+                color: s == '—' ? glass.textSecondary : glass.textPrimary)));
+    return GlassContainer(
+      onTap: () => _openTeam(team: t),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      bevel: 10,
+      child: wide
+          ? Row(
+              children: [
+                SizedBox(
+                  width: _numberWide,
+                  child: Text(t.number,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(t.teamName ?? '—',
+                      style: theme.textTheme.bodyMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(t.organization ?? '',
+                      style: secondary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(t.location.display,
+                      style: secondary,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                end(record?.record ?? '—', _recW),
+                end(ts, _tsW),
+                end(field, _fieldW),
+                const SizedBox(width: 6),
+                Icon(Icons.chevron_right_rounded,
+                    size: 18, color: glass.textSecondary),
+              ],
+            )
+          : Row(
+              children: [
+                SizedBox(
+                  width: 74,
+                  child: Text(t.number,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(t.teamName ?? '—',
+                          style: theme.textTheme.bodyMedium,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      Text(
+                        [
+                          if (record != null) record.record,
+                          if (t.location.city != null) t.location.city!,
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium
+                            ?.copyWith(color: glass.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                if (rating != null) ...[
+                  const SizedBox(width: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(ts, style: figure),
+                      Text(
+                          fieldRank == null
+                              ? 'TS'
+                              : 'TS · $field OF $fieldSize',
+                          maxLines: 1,
+                          style: theme.textTheme.labelSmall
+                              ?.copyWith(color: glass.textSecondary)),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+    );
+  }
+
+  // ───────────────────────────── skills ─────────────────────────────
 
   Widget _skillsTab() {
     return FutureBuilder<List<SkillRun>>(
@@ -1203,8 +1652,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
         final names = ref
                 .watch(teamNamesProvider(
                     teamNamesKey(standings.map((s) => s.team.id))))
-                .value ??
+                .valueOrNull ??
             const <int, String>{};
+        final myTeamId = _myTeamId;
         return ListView.builder(
           padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
           itemCount: standings.length,
@@ -1212,12 +1662,15 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
             rank: i + 1,
             standing: standings[i],
             teamName: names[standings[i].team.id],
+            highlighted: standings[i].team.id == myTeamId,
             onTap: () => _openTeam(teamId: standings[i].team.id),
           )),
         );
       },
     );
   }
+
+  // ───────────────────────────── awards ─────────────────────────────
 
   Widget _awardsTab() {
     final theme = Theme.of(context);
@@ -1252,10 +1705,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  IconChip(
-                    icon: Icons.emoji_events_rounded,
-                    color: VortexColors.warmOrange,
-                  ),
+                  const IconChip(icon: Icons.emoji_events_rounded),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -1291,14 +1741,14 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                                       ? () =>
                                           _openTeam(teamId: w.team.id)
                                       : null,
+                                  semanticLabel: 'Team ${w.team.name}',
                                   child: GlassChip(
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 10, vertical: 5),
                                     child: Text(
                                       w.team.name,
-                                      style: theme.textTheme.labelSmall
+                                      style: theme.textTheme.labelMedium
                                           ?.copyWith(
-                                        letterSpacing: 0.6,
                                         color: glass.textPrimary,
                                       ),
                                     ),
@@ -1318,10 +1768,9 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 3),
                                   child: Text(
-                                    'Qualifies: $q',
+                                    'QUALIFIES: ${q.toUpperCase()}',
                                     style: theme.textTheme.labelSmall
                                         ?.copyWith(
-                                      letterSpacing: 0.4,
                                       color: glass.textSecondary,
                                     ),
                                   ),
@@ -1338,6 +1787,84 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
           }),
         );
       },
+    );
+  }
+}
+
+/// One at-a-glance figure: a label and its value. [numeric] values roll on
+/// the board drum; [lit] values are live (the lamp).
+class _Fact {
+  final String label;
+  final String value;
+  final bool numeric;
+  final bool lit;
+  final String? hint;
+
+  const _Fact(this.label, this.value,
+      {this.numeric = false, this.lit = false, this.hint});
+}
+
+/// A board caption: tracked steel caps above a panel, with an optional
+/// count on the right (wrapping under the title on a phone) and an
+/// optional plain note beneath.
+class _BoardCaption extends StatelessWidget {
+  final String title;
+  final String trailing;
+  final String? note;
+
+  const _BoardCaption(this.title, {this.trailing = '', this.note});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final glass = GlassPalette.of(context);
+    final head = Text(title,
+        style: theme.textTheme.labelLarge
+            ?.copyWith(letterSpacing: 1.8, color: glass.textSecondary));
+    final count = trailing.isEmpty
+        ? null
+        : Text(trailing,
+            style: theme.textTheme.labelLarge
+                ?.copyWith(letterSpacing: 1.4, color: glass.textPrimary));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 10),
+      child: LayoutBuilder(builder: (context, box) {
+        final oneLine = box.maxWidth >= 520;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (oneLine)
+              Row(children: [Expanded(child: head), ?count])
+            else ...[
+              head,
+              if (count != null) ...[const SizedBox(height: 4), count],
+            ],
+            if (note != null) ...[
+              const SizedBox(height: 6),
+              Text(note!,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: glass.textSecondary)),
+            ],
+          ],
+        );
+      }),
+    );
+  }
+}
+
+class _Footnote extends StatelessWidget {
+  final String text;
+  const _Footnote(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
+      child: Text(text,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(color: GlassPalette.of(context).textSecondary)),
     );
   }
 }

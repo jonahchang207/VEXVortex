@@ -26,6 +26,31 @@ import '../widgets/vortex_glyphs.dart';
 /// teams are on the board; these only reorder those rows.
 enum _RowOrder { rank, team, mu, sigma, played }
 
+/// Remembers the last result of one derivation and recomputes only when an
+/// input changed. Inputs compare by identity (the providers hand back the
+/// same list/map until they reload); plain values compare by equality.
+class _Memo<T> {
+  List<Object?>? _inputs;
+  late T _value;
+
+  static bool _same(Object? a, Object? b) =>
+      identical(a, b) ||
+      ((a is String || a is num || a is bool || a is Enum) && a == b);
+
+  T call(List<Object?> inputs, T Function() compute) {
+    final last = _inputs;
+    if (last != null &&
+        last.length == inputs.length &&
+        [for (var i = 0; i < inputs.length; i++) _same(last[i], inputs[i])]
+            .every((same) => same)) {
+      return _value;
+    }
+    _value = compute();
+    _inputs = inputs;
+    return _value;
+  }
+}
+
 class LeaderboardsScreen extends ConsumerStatefulWidget {
   /// Which board the URL asks for (`/ranks?tab=trueskill`). Back/Forward
   /// and deep links switch the tab; switching the tab updates the URL.
@@ -56,6 +81,15 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
   bool _skillsAscending = true;
   _RowOrder _trueSkillOrder = _RowOrder.rank;
   bool _trueSkillAscending = true;
+
+  // Each build used to copy and re-sort 100+ rows (twice, with the two
+  // layouts); these keep the last result until an input actually changes.
+  final _skillsRanked = _Memo<(List<(int, SkillsStanding)>, String)>();
+  final _skillsMatching = _Memo<List<(int, SkillsStanding)>>();
+  final _skillsRows = _Memo<List<(int, SkillsStanding)>>();
+  final _trueSkillRanked = _Memo<(List<(int, TrueSkillStanding)>, String)>();
+  final _trueSkillMatching = _Memo<List<(int, TrueSkillStanding)>>();
+  final _trueSkillRows = _Memo<List<(int, TrueSkillStanding)>>();
 
   @override
   void initState() {
@@ -284,34 +318,63 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
               data: (result) {
                 // Rank is the team's place on the board, kept through
                 // searching and column sorts.
-                final ranked = [
-                  for (final (i, s) in _sorted(result.data, sort)
-                      .take(AppConstants.leaderboardLimit)
-                      .indexed)
-                    (i + 1, s),
-                ];
+                final (ranked, key) = _skillsRanked(
+                  [result.data, sort],
+                  () {
+                    final ranked = [
+                      for (final (i, s) in _sorted(result.data, sort)
+                          .take(AppConstants.leaderboardLimit)
+                          .indexed)
+                        (i + 1, s),
+                    ];
+                    // One batched request for the visible rows' real names
+                    // (the same fetch also feeds search: school, robot,
+                    // location).
+                    return (
+                      ranked,
+                      teamNamesKey(ranked.map((r) => r.$2.team.id)),
+                    );
+                  },
+                );
                 if (ranked.isEmpty) {
+                  // On the season scope an empty board usually means the
+                  // events it reads haven't started, not that nobody ran.
+                  final waiting = scoped == null &&
+                      (ref
+                              .watch(skillsSeasonTargetsProvider)
+                              .valueOrNull
+                              ?.isEmpty ??
+                          false);
                   return [
-                    const SliverToBoxAdapter(
+                    SliverToBoxAdapter(
                       child: EmptyState(
                         icon: Icons.leaderboard_rounded,
-                        message: 'No skills runs recorded for this scope yet.',
+                        message: waiting
+                            ? 'No Signature or Worlds events have started '
+                                'yet this season.'
+                            : 'No skills runs recorded for this scope yet.',
                       ),
                     ),
                   ];
                 }
-                // One batched request for the visible rows' real names (the
-                // same fetch also feeds search: school, robot, location).
-                final key = teamNamesKey(ranked.map((r) => r.$2.team.id));
                 final names =
-                    ref.watch(teamNamesProvider(key)).value ?? const {};
-                final teams =
-                    ref.watch(teamRecordsProvider(key)).value ?? const {};
+                    ref.watch(teamNamesProvider(key)).valueOrNull ?? const {};
+                final teams = ref
+                        .watch(teamRecordsProvider(key))
+                        .valueOrNull ??
+                    const {};
                 final matching = _searching
-                    ? _matching(ranked, teams,
-                        idOf: (s) => s.team.id, numberOf: (s) => s.team.name)
+                    ? _skillsMatching(
+                        [ranked, teams, _query],
+                        () => _matching(ranked, teams,
+                            idOf: (s) => s.team.id,
+                            numberOf: (s) => s.team.name))
                     : ranked;
-                final rows = wide ? _orderSkills(matching, names) : matching;
+                final rows = wide
+                    ? _skillsRows(
+                        [matching, names, _skillsOrder, _skillsAscending],
+                        () => _orderSkills(matching, names))
+                    : matching;
                 return [
                   if (result.fromCache && scoped != null)
                     SliverPadding(
@@ -495,22 +558,35 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
             }
             // Rank is the team's place on the board, kept through searching
             // and column sorts.
-            final ranked = [
-              for (final (i, s) in board.standings
-                  .take(AppConstants.leaderboardLimit)
-                  .indexed)
-                (i + 1, s),
-            ];
-            // One batched request for the visible rows' real names (the same
-            // fetch also feeds search: school, robot, location).
-            final key = teamNamesKey(ranked.map((r) => r.$2.teamId));
-            final names = ref.watch(teamNamesProvider(key)).value ?? const {};
-            final teams = ref.watch(teamRecordsProvider(key)).value ?? const {};
+            final (ranked, key) = _trueSkillRanked(
+              [board.standings],
+              () {
+                final ranked = [
+                  for (final (i, s) in board.standings
+                      .take(AppConstants.leaderboardLimit)
+                      .indexed)
+                    (i + 1, s),
+                ];
+                // One batched request for the visible rows' real names (the
+                // same fetch also feeds search: school, robot, location).
+                return (ranked, teamNamesKey(ranked.map((r) => r.$2.teamId)));
+              },
+            );
+            final names =
+                ref.watch(teamNamesProvider(key)).valueOrNull ?? const {};
+            final teams =
+                ref.watch(teamRecordsProvider(key)).valueOrNull ?? const {};
             final matching = _searching
-                ? _matching(ranked, teams,
-                    idOf: (s) => s.teamId, numberOf: (s) => s.teamNumber)
+                ? _trueSkillMatching(
+                    [ranked, teams, _query],
+                    () => _matching(ranked, teams,
+                        idOf: (s) => s.teamId, numberOf: (s) => s.teamNumber))
                 : ranked;
-            final rows = wide ? _orderTrueSkill(matching) : matching;
+            final rows = wide
+                ? _trueSkillRows(
+                    [matching, _trueSkillOrder, _trueSkillAscending],
+                    () => _orderTrueSkill(matching))
+                : matching;
 
             final info = GlassContainer(
               padding:

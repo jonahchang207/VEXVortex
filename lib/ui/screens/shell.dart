@@ -138,7 +138,8 @@ class _AppShellState extends ConsumerState<AppShell>
         curve: BoardMotion.ease,
       );
       final screens = [
-        const ContentCap(child: HomeScreen()),
+        // Full bleed: the map runs edge to edge; the board caps itself.
+        const HomeScreen(),
         _split(
           AppTab.search,
           layout,

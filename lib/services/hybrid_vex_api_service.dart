@@ -82,17 +82,53 @@ class HybridVexApiService extends VexApiService {
         () => super.getEventsBySku(sku),
       );
 
+  /// Whether any of [events] starts today or later — the test for "this
+  /// mirror answer can stand in for the live list" on the Signature query.
+  /// Date-only comparison, so an event running today still counts.
+  static bool hasUpcomingEvent(Iterable<VexEvent> events, {DateTime? now}) {
+    final n = (now ?? DateTime.now());
+    final today = DateTime(n.year, n.month, n.day);
+    return events.any((e) {
+      final start = e.start?.toLocal();
+      return start != null && !start.isBefore(today);
+    });
+  }
+
+  /// The mirror's season events, except for the Signature query: the mirror
+  /// fills event by event, so a partial one can hold only past Signature
+  /// events and hide the upcoming ones (Search then said "No upcoming
+  /// Signature events" while they existed). A Signature answer with nothing
+  /// upcoming is therefore not trusted: ask the live source and merge (live
+  /// wins per id), keeping the mirror's rows if the live read fails.
   @override
   Future<List<VexEvent>> getSeasonEvents(
     int seasonId, {
     String? level,
     int? maxPages,
-  }) =>
-      _mirrorFirst(
-        () => mirror.getSeasonEventsTyped(seasonId, level: level),
-        _nonEmpty,
-        () => super.getSeasonEvents(seasonId, level: level, maxPages: maxPages),
-      );
+  }) async {
+    List<VexEvent> mirrored = const [];
+    try {
+      mirrored = await mirror.getSeasonEventsTyped(seasonId, level: level);
+    } catch (_) {
+      // The mirror is an optimisation; any failure just means "ask the API".
+    }
+    final signature = level == 'Signature';
+    if (mirrored.isNotEmpty && !(signature && !hasUpcomingEvent(mirrored))) {
+      return mirrored;
+    }
+    try {
+      final live =
+          await super.getSeasonEvents(seasonId, level: level, maxPages: maxPages);
+      if (!signature || mirrored.isEmpty) return live;
+      return (<int, VexEvent>{
+        for (final e in mirrored) e.id: e,
+        for (final e in live) e.id: e,
+      }).values.toList(growable: false);
+    } catch (_) {
+      if (mirrored.isNotEmpty) return mirrored;
+      rethrow;
+    }
+  }
 
   /// True when the mirror knows [eventId] starts more than a day from now —
   /// such an event cannot have results yet, so an empty mirror answer is the

@@ -116,6 +116,18 @@ class _FlapDropState extends State<FlapDrop>
   }
 }
 
+/// For content inside a container that has its own entrance (a panel
+/// sliding in, a card crossfading): its rows arrive with it instead of
+/// cascading as well — one entrance per container.
+class NoFlapDrop extends StatelessWidget {
+  final Widget child;
+
+  const NoFlapDrop({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) => _DropScope(child: child);
+}
+
 class _DropScope extends InheritedWidget {
   const _DropScope({required super.child});
 

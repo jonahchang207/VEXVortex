@@ -29,6 +29,11 @@ abstract final class VortexColors {
   static const hairlineDark = Color(0xFF2F3238); // frame rule
   static const cardShadowDark = Color(0x66000000);
 
+  // Overlay lift (DESIGN.md): the one true elevation, for things that float
+  // over content — the search results panel, the board over the Home map.
+  static const overlayShadowDark = Color(0x73000000);
+  static const overlayShadowLight = Color(0x29000000);
+
   // --- Shared hues (theme-independent). ---
   static const brandSecondary = Color(0xFF3E9B5F); // signal green: on time
   static const alertRed = Color(0xFFC9443B); // cancel red — alliance red
