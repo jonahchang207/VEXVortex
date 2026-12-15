@@ -9,6 +9,7 @@ import '../../models/skill.dart';
 import '../../providers/data_providers.dart';
 import '../../providers/leaderboard_providers.dart';
 import '../../providers/tournament_provider.dart';
+import '../../providers/scouting_provider.dart';
 import '../../services/prediction_service.dart';
 import '../layout/breakpoints.dart';
 import '../navigation/app_nav.dart';
@@ -331,7 +332,10 @@ class _TournamentScreenState extends ConsumerState<TournamentScreen>
             key: const ValueKey('brief'),
             index: 1,
             child: MatchBriefBoard(
-                brief: matchBrief, names: names, onOpenTeam: _openTeam),
+                brief: matchBrief,
+                names: names,
+                onOpenTeam: _openTeam,
+                scoutOf: ref.watch(scoutingProvider).summaryFor),
           ),
         ],
         if (b != null) ...[

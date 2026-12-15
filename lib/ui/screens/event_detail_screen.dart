@@ -17,6 +17,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/event_stats_providers.dart';
 import '../../providers/favorites_provider.dart';
 import '../../providers/leaderboard_providers.dart';
+import '../../providers/scouting_provider.dart';
 import '../../providers/tournament_provider.dart';
 import '../../services/advanced_stats.dart';
 import '../../services/event_stats.dart';
@@ -1186,6 +1187,7 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
         names: names,
         myTeamId: _myTeamId,
         onOpenTeam: (id) => _openTeam(teamId: id),
+        scoutOf: ref.watch(scoutingProvider).summaryFor,
         top: [
           _BoardCaption(
             'ALLIANCE SELECTION',

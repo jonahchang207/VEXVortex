@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Session;
 import 'package:vex_vortex/models/team.dart';
 import 'package:vex_vortex/providers/app_providers.dart';
+import 'package:vex_vortex/providers/auth_provider.dart';
 import 'package:vex_vortex/providers/data_providers.dart';
 import 'package:vex_vortex/providers/leaderboard_providers.dart';
 import 'package:vex_vortex/services/data_sync_service.dart';
@@ -33,10 +36,16 @@ Future<Rig> pumpBoard(
   rig.now = base.add(const Duration(minutes: 40 * 6 + 12));
   if (failFirst) rig.api.failWith = Exception('server down');
   await rig.service.start(event: event(), team: me, settings: quietSettings);
+  SharedPreferences.setMockInitialValues({});
+  final prefs = await SharedPreferences.getInstance();
 
   await tester.pumpWidget(ProviderScope(
     overrides: [
       tournamentModeServiceProvider.overrideWithValue(rig.service),
+      // Signed out, notes on the device: the match brief reads scouting.
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      authStateProvider.overrideWith((ref) => Stream<Session?>.value(null)),
+      signedInProvider.overrideWithValue(false),
       myTeamProvider.overrideWith((ref) async => const SyncResult<Team>(me)),
       eventPriorsProvider.overrideWith((ref, id) async =>
           (const <int, TrueSkillRating>{}, const <int, int>{})),

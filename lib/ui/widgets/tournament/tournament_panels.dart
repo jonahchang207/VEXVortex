@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../models/live_event_data.dart';
 import '../../../models/match.dart';
+import '../../../models/scout_note.dart';
 import '../../../services/forecast_service.dart';
 import '../../../services/tournament_brief.dart';
 import '../../../utils/date_helpers.dart';
@@ -9,6 +10,7 @@ import '../../theme/colors.dart';
 import '../flap.dart';
 import '../glass_container.dart';
 import '../leaderboard_tile.dart';
+import '../scouting.dart';
 import 'ticking.dart';
 
 // The live board's panels. Every number is Barlow Condensed (the theme's
@@ -387,11 +389,15 @@ class MatchBriefBoard extends StatelessWidget {
   final Map<int, String> names;
   final void Function(int teamId)? onOpenTeam;
 
+  /// The scouts' summary of a team, for the badge beside its name.
+  final ScoutSummary? Function(int teamId)? scoutOf;
+
   const MatchBriefBoard({
     super.key,
     required this.brief,
     required this.names,
     this.onOpenTeam,
+    this.scoutOf,
   });
 
   @override
@@ -431,6 +437,7 @@ class MatchBriefBoard extends StatelessWidget {
           _BriefTeamRow(
             team: t,
             name: names[t.teamId],
+            scout: scoutOf?.call(t.teamId),
             onTap: onOpenTeam == null ? null : () => onOpenTeam!(t.teamId),
           ),
       ],
@@ -441,9 +448,10 @@ class MatchBriefBoard extends StatelessWidget {
 class _BriefTeamRow extends StatelessWidget {
   final BriefTeam team;
   final String? name;
+  final ScoutSummary? scout;
   final VoidCallback? onTap;
 
-  const _BriefTeamRow({required this.team, this.name, this.onTap});
+  const _BriefTeamRow({required this.team, this.name, this.scout, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -468,6 +476,8 @@ class _BriefTeamRow extends StatelessWidget {
                 AllianceRule(t.color),
                 const SizedBox(width: 10),
                 Expanded(child: identity),
+                ScoutBadge(scout),
+                const SizedBox(width: 8),
                 if (tag != null) ...[tag, const SizedBox(width: 8)],
                 StatCell(t.rank == null ? '—' : '#${t.rank}',
                     caption: 'rank', width: 56),
@@ -495,6 +505,8 @@ class _BriefTeamRow extends StatelessWidget {
                       children: [
                         Flexible(child: identity),
                         if (tag != null) ...[const SizedBox(width: 8), tag],
+                        const SizedBox(width: 8),
+                        ScoutBadge(scout),
                       ],
                     ),
                     const SizedBox(height: 3),

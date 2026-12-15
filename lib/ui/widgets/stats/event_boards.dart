@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../models/scout_note.dart';
 import '../../../services/event_stats.dart';
 import '../../theme/colors.dart';
 import '../leaderboard_tile.dart';
+import '../scouting.dart';
 import 'stat_board.dart';
 
 String _signed(double? v) => v == null
@@ -193,6 +195,9 @@ class PicksBoard extends StatelessWidget {
   final void Function(int teamId) onOpenTeam;
   final List<Widget> top;
 
+  /// The scouts' summary of a team, for the badge beside its name.
+  final ScoutSummary? Function(int teamId)? scoutOf;
+
   const PicksBoard({
     super.key,
     required this.rows,
@@ -203,6 +208,7 @@ class PicksBoard extends StatelessWidget {
     required this.onOpenTeam,
     this.myTeamId,
     this.top = const [],
+    this.scoutOf,
   });
 
   static const columns = <BoardColumn<PickSort>>[
@@ -287,7 +293,16 @@ class PicksBoard extends StatelessWidget {
       // The projected rank: stable per team, so a re-sort never flips flaps.
       leading: (r) =>
           RankBadge(r.projectedRank, highlighted: r.teamId == myTeamId),
-      identity: (r) => TeamIdentity(number: r.number, name: names[r.teamId]),
+      // The scouts' read on each team sits beside its name: picks are where
+      // notes matter most.
+      identity: (r) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: TeamIdentity(number: r.number, name: names[r.teamId])),
+          const SizedBox(width: 6),
+          ScoutBadge(scoutOf?.call(r.teamId)),
+        ],
+      ),
       phoneLine: (r) => [
         if (r.skillsCombined != null)
           'SKILLS ${r.skillsCombined}'

@@ -16,6 +16,7 @@ import '../navigation/app_nav.dart';
 import '../theme/colors.dart';
 import '../widgets/common.dart';
 import '../widgets/glass_container.dart';
+import '../widgets/scouting.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -167,6 +168,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ],
             ),
           ),
+
+          // ---- Scouting --------------------------------------------------
+          const SectionHeader('Scouting group'),
+          const ScoutGroupCard(),
 
           // ---- Notifications -----------------------------------------------
           const SectionHeader('Notifications'),

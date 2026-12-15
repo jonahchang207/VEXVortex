@@ -25,6 +25,7 @@ import '../widgets/competition_card.dart';
 import '../widgets/dot_mesh_background.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/skeletons.dart';
+import '../widgets/scouting.dart';
 import '../widgets/team_outlook_section.dart';
 import 'auth_screen.dart';
 
@@ -52,7 +53,7 @@ class TeamDetailScreen extends ConsumerStatefulWidget {
 
 class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 4, vsync: this);
+  late final TabController _tabs = TabController(length: 5, vsync: this);
 
   Team? _team;
   Object? _loadError;
@@ -223,6 +224,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                           _skillsTab(),
                           _awardsTab(),
                           _outlookTab(),
+                          _notesTab(),
                         ],
                       );
             // Desktop (a wide page or pane): identity, seasons and sections
@@ -448,6 +450,7 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
     ('Skills', Icons.speed_rounded),
     ('Awards', Icons.military_tech_rounded),
     ('Outlook', Icons.insights_rounded),
+    ('Notes', Icons.edit_note_rounded),
   ];
 
   /// The section list as a vertical sidebar menu (desktop).
@@ -702,6 +705,15 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           );
         },
       ),
+    );
+  }
+
+  /// Your scouts' notes on this team (your group's, or this device's).
+  Widget _notesTab() {
+    final team = _team!;
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+      children: [ScoutNotesPanel(teamId: team.id, teamNumber: team.number)],
     );
   }
 
