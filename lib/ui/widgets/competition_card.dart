@@ -196,9 +196,9 @@ class CompetitionCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   event.name.toUpperCase(),
-                  maxLines: 3,
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.headlineSmall,
+                  style: theme.textTheme.titleLarge,
                 ),
               ),
               if (_level != null) ...[
@@ -212,7 +212,9 @@ class CompetitionCard extends StatelessWidget {
             [event.dateLabel, event.location.display]
                 .where((s) => s.isNotEmpty)
                 .join(' · '),
-            style: theme.textTheme.bodyMedium
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall
                 ?.copyWith(color: glass.textSecondary),
           ),
           const SizedBox(height: 14),
@@ -221,16 +223,17 @@ class CompetitionCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               if (days != null && days > 0) ...[
-                FlapText('$days', size: 26, minCells: 2),
+                FlapText('$days', size: 20, minCells: 2),
                 const SizedBox(width: 10),
                 Text(days == 1 ? 'DAY TO GO' : 'DAYS TO GO',
                     style: theme.textTheme.labelLarge
                         ?.copyWith(color: glass.textSecondary)),
               ] else if (status.isNotEmpty) ...[
-                if (lit) ...[const Lamp(size: 10), const SizedBox(width: 8)],
+                if (lit) ...[const Lamp(size: 8), const SizedBox(width: 8)],
+                // Lit = live: the green lamp's colour.
                 Text(status,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                        color: lit ? theme.colorScheme.primary : null)),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                        color: lit ? VortexColors.live : null)),
               ],
             ],
           ),

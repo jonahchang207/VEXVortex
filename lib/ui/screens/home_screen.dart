@@ -357,7 +357,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return NotificationListener<ScrollNotification>(
       onNotification: (_) => true,
       child: layout.hasRail
-          ? _desktop(context, layout, board, selection, mapStates)
+          ? _desktop(context, board, selection, mapStates)
           : _phone(context, board, selection, mapStates),
     );
   }
@@ -517,26 +517,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   Widget _desktop(
     BuildContext context,
-    LayoutSize layout,
     _BoardContent board,
     MapSelection? selection,
     _MapStates states,
   ) {
-    final expanded = layout.isExpanded;
     final width = MediaQuery.sizeOf(context).width;
-    final leftW = expanded ? (width >= 1700 ? 440.0 : 400.0) : 360.0;
+    // One column of cards on the left; the rest of the window is map.
+    final leftW = width >= 1700 ? 360.0 : 340.0;
     const gap = 16.0;
     final stateOpen = board.pickedState != null;
-    // The right column: the season's side panels on a wide window, or a
-    // picked state's board, which flies out over them (or over the map's
-    // right edge when there's no column).
-    final rightW = stateOpen ? _stateW : _sideW;
-    final rightShown = expanded || stateOpen;
+    // A picked state's board flies out over the map's right edge.
     final left = leftW + 2 * gap;
-    final right = rightShown ? rightW + 2 * gap : 0.0;
+    final right = stateOpen ? _stateW + 2 * gap : 0.0;
 
-    // The slabs hug their content from the top and scroll only once it is
-    // taller than the window; the map's insets still reserve their columns.
+    // The slab hugs its content from the top and scrolls only once it is
+    // taller than the window; the map's inset still reserves its column.
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxH = max(0.0, constraints.maxHeight - 2 * gap);
@@ -558,7 +553,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
             Positioned(
               left: left,
-              right: rightShown ? right : gap,
+              right: stateOpen ? right : gap,
               top: gap,
               child: _MapControls(
                 controller: _map,
@@ -580,36 +575,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
                       children: [
                         ...board.focus(context),
-                        ...board.rest(context, includeSide: !expanded),
+                        ...board.rest(context, includeSide: true),
                       ],
                     ),
                   ),
                 ),
               ),
             ),
-            // The live column stays mounted under a state's board, so closing
-            // the state uncovers it as it was.
-            if (expanded)
-              Positioned(
-                right: gap,
-                top: gap,
-                width: _sideW,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: maxH),
-                  child: _Slab(
-                    child: ListView(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-                      children: [
-                        for (final (i, w) in board.side().indexed) ...[
-                          if (i > 0) const SizedBox(height: 12),
-                          FlapDrop(index: i, child: w),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
             Positioned(
               right: gap,
               top: gap,
@@ -637,8 +609,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  static const _sideW = 340.0;
-  // Wider than the side column, so a state's board covers it whole.
   static const _stateW = 360.0;
 
   // ── Actions ───────────────────────────────────────────────────────────────
@@ -1187,14 +1157,14 @@ class _TeamPanel extends ConsumerWidget {
         children: [
           Row(
             children: [
-              FlapText(team.number, size: 16, introOnce: true),
+              FlapText(team.number, size: 14, introOnce: true),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
                   team.teamName ?? '',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium,
+                  style: theme.textTheme.titleSmall,
                 ),
               ),
               Icon(
@@ -1290,7 +1260,7 @@ class _Stat extends StatelessWidget {
           alignment: Alignment.centerLeft,
           child: BoardStat(
             value,
-            style: theme.textTheme.titleLarge?.copyWith(
+            style: theme.textTheme.titleMedium?.copyWith(
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
