@@ -19,10 +19,12 @@ import '../widgets/app_title.dart';
 import '../widgets/board_tabs.dart';
 import '../widgets/board_motion.dart';
 import '../widgets/common.dart';
+import '../widgets/detail_band.dart';
 import '../widgets/dot_mesh_background.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/leaderboard_tile.dart';
 import '../widgets/match_tile.dart';
+import '../widgets/nested_tabs.dart';
 import '../widgets/tournament/ticking.dart';
 import '../widgets/tournament/tournament_panels.dart';
 
@@ -114,40 +116,48 @@ class _TournamentScreenState extends ConsumerState<TournamentScreen>
           : _phoneBody(data, error);
     }
 
+    // The two-column board has no app bar: back, the event and its two
+    // actions sit in one band over the left column. Loading and error keep
+    // the app bar.
+    final bandOnly = data != null && context.layoutSize.isExpanded;
     return AppTitle(
       title: AppPaths.titled('Live · ${widget.event.name}'),
       child: DotMeshBackground(
         child: Scaffold(
-          appBar: AppBar(
-            title: Text(widget.event.name,
-                maxLines: 1, overflow: TextOverflow.ellipsis),
-            actions: [
-              IconButton(
-                tooltip: _manualRefresh ? 'Refreshing…' : 'Refresh now',
-                onPressed: _manualRefresh ? null : _refresh,
-                icon: _manualRefresh && !reduceMotion
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded),
-              ),
-              IconButton(
-                tooltip: 'Exit tournament mode',
-                onPressed: () async {
-                  await ref.read(tournamentControllerProvider).stop();
-                  if (context.mounted) AppNav.back(context);
-                },
-                icon: const Icon(Icons.stop_circle_outlined),
-              ),
-            ],
-          ),
+          appBar: bandOnly
+              ? null
+              : AppBar(
+                  title: Text(widget.event.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  actions: _actions(reduceMotion),
+                ),
           body: SafeArea(bottom: false, child: body),
         ),
       ),
     );
   }
+
+  List<Widget> _actions(bool reduceMotion) => [
+        IconButton(
+          tooltip: _manualRefresh ? 'Refreshing…' : 'Refresh now',
+          onPressed: _manualRefresh ? null : _refresh,
+          icon: _manualRefresh && !reduceMotion
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.refresh_rounded),
+        ),
+        IconButton(
+          tooltip: 'Exit tournament mode',
+          onPressed: () async {
+            await ref.read(tournamentControllerProvider).stop();
+            if (mounted) AppNav.back(context);
+          },
+          icon: const Icon(Icons.stop_circle_outlined),
+        ),
+      ];
 
   Widget _loading(bool reduceMotion) {
     final theme = Theme.of(context);
@@ -203,7 +213,7 @@ class _TournamentScreenState extends ConsumerState<TournamentScreen>
           handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
           sliver: SliverPersistentHeader(
             pinned: true,
-            delegate: _PinnedTabs(
+            delegate: PinnedTabsDelegate(
               background: Theme.of(context).colorScheme.surface,
               child: _tabBar(tabs),
             ),
@@ -240,18 +250,37 @@ class _TournamentScreenState extends ConsumerState<TournamentScreen>
       children: [
         Expanded(
           flex: 5,
-          child: SingleChildScrollView(
-            padding:
-                EdgeInsets.fromLTRB(16, 4, 8, scrollEndPadding(context)),
-            child: _board(data, error),
+          child: Column(
+            children: [
+              DetailBand(
+                title: Tooltip(
+                  message: widget.event.name,
+                  child: Text(widget.event.name,
+                      style: Theme.of(context).textTheme.titleMedium,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                actions:
+                    _actions(MediaQuery.of(context).disableAnimations),
+                hairlineInset: const EdgeInsets.only(left: 16, right: 8),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding:
+                      EdgeInsets.fromLTRB(16, 4, 8, scrollEndPadding(context)),
+                  child: _board(data, error),
+                ),
+              ),
+            ],
           ),
         ),
         Expanded(
           flex: 6,
           child: Column(
             children: [
+              // Level with the band across the page.
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 10, 16, 0),
+                padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
                 child: _tabBar(tabs),
               ),
               Expanded(
@@ -568,35 +597,4 @@ class _RefreshLine extends ConsumerWidget {
       ),
     );
   }
-}
-
-/// The boards' tab bar, pinned on a flap-black strip so lists scroll under
-/// it rather than through it.
-class _PinnedTabs extends SliverPersistentHeaderDelegate {
-  final Widget child;
-  final Color background;
-
-  const _PinnedTabs({required this.child, required this.background});
-
-  static const _height = 54.0;
-
-  @override
-  double get minExtent => _height;
-
-  @override
-  double get maxExtent => _height;
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlaps) =>
-      ColoredBox(
-        color: background,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: child,
-        ),
-      );
-
-  @override
-  bool shouldRebuild(_PinnedTabs old) =>
-      old.child != child || old.background != background;
 }

@@ -19,6 +19,7 @@ import 'package:vex_vortex/services/vex_api_service.dart';
 import 'package:vex_vortex/ui/screens/event_detail_screen.dart';
 import 'package:vex_vortex/ui/screens/team_detail_screen.dart';
 import 'package:vex_vortex/ui/theme/app_theme.dart';
+import 'package:vex_vortex/ui/widgets/flap.dart';
 
 /// Whole event and team pages, every tab, at a 320 px phone and a 1440 px
 /// desktop window, on a synthetic 24-team event served by a fake data
@@ -228,13 +229,15 @@ class _FakeApi extends VexApiService {
       [_rankings(1).first];
 }
 
-Future<void> _pump(WidgetTester tester, double width, Widget screen) async {
+Future<void> _pump(WidgetTester tester, double width, Widget screen,
+    {double height = 1000, bool pushed = false}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final api = _FakeApi();
-  tester.view.physicalSize = Size(width, 1000);
+  tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
+  final navigator = GlobalKey<NavigatorState>();
   await tester.pumpWidget(ProviderScope(
     overrides: [
       supabaseEnabledProvider.overrideWithValue(false),
@@ -244,17 +247,22 @@ Future<void> _pump(WidgetTester tester, double width, Widget screen) async {
       myTeamProvider.overrideWith((ref) async => null),
     ],
     child: MaterialApp(
+      navigatorKey: navigator,
       theme: AppTheme.dark(),
-      home: Builder(
-        builder: (context) => MediaQuery(
-          // Reduce Motion: the backdrop's currents freeze, so the page can
-          // settle.
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: screen,
-        ),
+      // Reduce Motion: the backdrop's currents freeze, so the page can
+      // settle.
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        child: child!,
       ),
+      // Pushed on top of another page, so the page has somewhere to go back to.
+      home: pushed ? const SizedBox() : screen,
     ),
   ));
+  if (pushed) {
+    navigator.currentState!
+        .push(MaterialPageRoute<void>(builder: (_) => screen));
+  }
   await tester.pumpAndSettle();
 }
 
@@ -332,4 +340,86 @@ void main() {
       expect(find.textContaining('RANKED'), findsWidgets);
     });
   }
+
+  // The owner's laptop (1210 x 756): the app's top bar is the only title
+  // bar; the page's own row is one 46 px band beside the tab bar.
+  group('desktop: one band, no second title bar', () {
+    Future<void> check(WidgetTester tester, Widget screen,
+        List<String> tooltips) async {
+      await _pump(tester, 1210, screen, height: 756, pushed: true);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(AppBar), findsNothing);
+      // The tab bar is the very top of its column.
+      expect(tester.getTopLeft(find.byType(TabBar)).dy, lessThan(8));
+      expect(find.byType(BackButton), findsOneWidget);
+      for (final t in tooltips) {
+        expect(find.byTooltip(t), findsOneWidget, reason: t);
+      }
+      // Same top and height as the sidebar's band.
+      final back = tester.getRect(find.byType(BackButton));
+      expect(back.top, lessThan(8));
+    }
+
+    testWidgets('event page', (tester) async {
+      await check(tester, EventDetailScreen(event: _event), ['Save event']);
+      // The name moved into the sidebar card.
+      expect(find.text(_event.name), findsOneWidget);
+    });
+
+    testWidgets('team page', (tester) async {
+      final team = (await _FakeApi().getEventTeams(0))[0];
+      await check(
+          tester, TeamDetailScreen(team: team), ['Matchup', 'Save team']);
+      // The number leads the sidebar card, on flaps.
+      expect(
+          tester
+              .widgetList<FlapText>(find.byType(FlapText))
+              .any((f) => f.text == team.number),
+          isTrue);
+    });
+  });
+
+  // Phone: the app bar stays; the header card scrolls away and the tabs pin.
+  group('phone: header scrolls away, tabs stay', () {
+    Future<void> check(
+        WidgetTester tester, Widget screen, Finder header) async {
+      await _pump(tester, 390, screen, height: 844);
+      expect(tester.takeException(), isNull);
+      expect(find.byType(AppBar), findsOneWidget);
+      expect(find.byType(NestedScrollView), findsOneWidget);
+      final appBarBottom = tester.getBottomLeft(find.byType(AppBar)).dy;
+      expect(header, findsOneWidget);
+      expect(tester.getTopLeft(header).dy, greaterThan(appBarBottom));
+
+      await tester.drag(find.byType(TabBarView), const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // The tabs sit just under the app bar (8 px of air above them)...
+      final tabTop = tester.getTopLeft(find.byType(TabBar)).dy;
+      expect(tabTop, inInclusiveRange(appBarBottom, appBarBottom + 10));
+      // ...and the header card has gone off the top.
+      expect(
+          header.evaluate().isEmpty ||
+              tester.getBottomLeft(header).dy <= appBarBottom + 1,
+          isTrue);
+    }
+
+    testWidgets('event page', (tester) async {
+      await check(tester, EventDetailScreen(event: _event, initialTab: 'teams'),
+          find.text(_event.dateLabel));
+    });
+
+    testWidgets('event page, matches', (tester) async {
+      await check(
+          tester,
+          EventDetailScreen(event: _event, initialTab: 'matches'),
+          find.text(_event.dateLabel));
+    });
+
+    testWidgets('team page', (tester) async {
+      final team = (await _FakeApi().getEventTeams(0))[0];
+      await check(tester, TeamDetailScreen(team: team),
+          find.text('Some Very Long High School Name Academy'));
+    });
+  });
 }

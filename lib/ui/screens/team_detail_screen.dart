@@ -23,8 +23,11 @@ import '../widgets/board_motion.dart';
 import '../widgets/board_tabs.dart';
 import '../widgets/common.dart';
 import '../widgets/competition_card.dart';
+import '../widgets/detail_band.dart';
 import '../widgets/dot_mesh_background.dart';
+import '../widgets/flap.dart';
 import '../widgets/glass_container.dart';
+import '../widgets/nested_tabs.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/scouting.dart';
 import '../widgets/team_outlook_section.dart';
@@ -173,123 +176,161 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           ? team.number
           : '${team.number} ${team.teamName}'),
       child: DotMeshBackground(
-      child: Scaffold(
-        appBar: AppBar(
-          leading: DetailPaneScope.closeButton(context),
-          title: Text(team.number, maxLines: 1, overflow: TextOverflow.ellipsis),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.compare_arrows_rounded),
-              tooltip: 'Matchup',
-              onPressed: () => AppNav.openMatchup(context, red: [team.number]),
+        // Wide (a wide page or pane) is decided here, once: it picks both the
+        // chrome (no app bar) and the layout.
+        child: LayoutBuilder(builder: (context, box) {
+          final desktop = box.maxWidth >= 980;
+          return Scaffold(
+            appBar: desktop
+                ? null
+                : AppBar(
+                    leading: DetailPaneScope.closeButton(context),
+                    title: Text(team.number,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    actions: _actions(team),
+                  ),
+            body: SafeArea(
+              bottom: false,
+              child: webSelectable(desktop
+                  ? _desktopBody(team, seasons, seasonsAsync, selected)
+                  : _phoneBody(team, seasons, seasonsAsync, selected)),
             ),
-            Builder(builder: (context) {
-              final saved = ref
-                  .watch(favoritesProvider.select(
-                      (s) => s.contains('team', team.id)));
-              return IconButton(
-                icon: Icon(saved
-                    ? Icons.bookmark_rounded
-                    : Icons.bookmark_outline_rounded),
-                tooltip: saved ? 'Remove from saved' : 'Save team',
-                onPressed: () async {
-                  final ok = await ref
-                      .read(favoritesProvider.notifier)
-                      .toggleTeam(team);
-                  if (!ok && context.mounted) {
-                    promptSignIn(context, 'saving');
-                  }
-                },
-              );
-            }),
-          ],
-        ),
-        body: SafeArea(
-          bottom: false,
-          child: webSelectable(LayoutBuilder(builder: (context, box) {
-            final desktop = box.maxWidth >= 980;
-            final header = _header(team, strip: !desktop);
-            final view = selected == null
-                    ? (seasonsAsync.isLoading
-                        ? const SkeletonList(count: 5, cards: true)
-                        : ErrorState(
-                            error: seasonsAsync.error,
-                            message: "Couldn't load the season list.",
-                            onRetry: () =>
-                                ref.invalidate(teamSeasonsProvider(team.id)),
-                          ))
-                    : TabBarView(
-                        controller: _tabs,
-                        children: [
-                          _eventsTab(),
-                          _skillsTab(),
-                          _awardsTab(),
-                          _outlookTab(),
-                          _notesTab(),
-                        ],
-                      );
-            // Desktop (a wide page or pane): identity, glance and seasons in
-            // a sidebar; the section tabs pinned on top of the section.
-            if (desktop) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 320,
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                          16, 4, 0, scrollEndPadding(context)),
-                      children: [
-                        header,
-                        const SizedBox(height: 12),
-                        _seasonGlance(),
-                        const SizedBox(height: 12),
-                        _seasonList(seasons, selected),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  // The sections bring their own 16 px side padding, so the
-                  // tab bar only keeps the window's right margin.
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 16),
-                          child: _tabBar(),
-                        ),
-                        Expanded(child: view),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: header,
-                ),
-                _seasonPicker(seasonsAsync, seasons, selected),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: _tabBar(),
-                ),
-                Expanded(child: view),
-              ],
-            );
-          })),
-        ),
+          );
+        }),
       ),
+    );
+  }
+
+  List<Widget> _actions(Team team) => [
+        IconButton(
+          icon: const Icon(Icons.compare_arrows_rounded),
+          tooltip: 'Matchup',
+          onPressed: () => AppNav.openMatchup(context, red: [team.number]),
+        ),
+        Builder(builder: (context) {
+          final saved = ref.watch(
+              favoritesProvider.select((s) => s.contains('team', team.id)));
+          return IconButton(
+            icon: Icon(
+                saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded),
+            tooltip: saved ? 'Remove from saved' : 'Save team',
+            onPressed: () async {
+              final ok =
+                  await ref.read(favoritesProvider.notifier).toggleTeam(team);
+              if (!ok && context.mounted) {
+                promptSignIn(context, 'saving');
+              }
+            },
+          );
+        }),
+      ];
+
+  /// The sections, or what stands in for them while the season list loads.
+  Widget _view(Team team, AsyncValue<List<Season>> seasonsAsync,
+      Season? selected) {
+    if (selected == null) {
+      return TabPad(
+        child: seasonsAsync.isLoading
+            ? const SkeletonList(count: 5, cards: true)
+            : ErrorState(
+                error: seasonsAsync.error,
+                message: "Couldn't load the season list.",
+                onRetry: () => ref.invalidate(teamSeasonsProvider(team.id)),
+              ),
+      );
+    }
+    return TabBarView(
+      controller: _tabs,
+      children: [
+        _eventsTab(),
+        _skillsTab(),
+        _awardsTab(),
+        // The outlook is a scroll view of its own (not ours to change).
+        TabPad(child: _outlookTab()),
+        _notesTab(),
+      ],
+    );
+  }
+
+  /// Desktop: identity, glance and seasons in a sidebar under one 46 px band
+  /// (back, actions); the section tabs pinned on top of the section.
+  Widget _desktopBody(Team team, List<Season> seasons,
+      AsyncValue<List<Season>> seasonsAsync, Season? selected) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 320,
+          child: Column(
+            children: [
+              DetailBand(actions: _actions(team)),
+              Expanded(
+                child: ListView(
+                  padding:
+                      EdgeInsets.fromLTRB(16, 12, 0, scrollEndPadding(context)),
+                  children: [
+                    _header(team, strip: false, number: true),
+                    const SizedBox(height: 12),
+                    _seasonGlance(),
+                    const SizedBox(height: 12),
+                    _seasonList(seasons, selected),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 16),
+        // The sections bring their own 16 px side padding, so the
+        // tab bar only keeps the window's right margin.
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 16),
+                child: _tabBar(),
+              ),
+              Expanded(child: _view(team, seasonsAsync, selected)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Phone: identity and the season picker scroll away with the page; the
+  /// tabs pin under the app bar and each tab's list takes the rest.
+  Widget _phoneBody(Team team, List<Season> seasons,
+      AsyncValue<List<Season>> seasonsAsync, Season? selected) {
+    return NestedScrollView(
+      headerSliverBuilder: (context, _) => [
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverToBoxAdapter(child: _header(team, strip: true)),
+        ),
+        SliverToBoxAdapter(
+            child: _seasonPicker(seasonsAsync, seasons, selected)),
+        SliverOverlapAbsorber(
+          handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+          sliver: SliverPersistentHeader(
+            pinned: true,
+            delegate: PinnedTabsDelegate(
+              background: Theme.of(context).colorScheme.surface,
+              child: _tabBar(),
+            ),
+          ),
+        ),
+      ],
+      body: NestedTabsScope(
+        overlap: PinnedTabsDelegate.height,
+        child: _view(team, seasonsAsync, selected),
       ),
     );
   }
 
   // Hero pair with the search card; no flight under Reduce Motion.
-  Widget _header(Team team, {required bool strip}) {
+  Widget _header(Team team, {required bool strip, bool number = false}) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     return HeroMode(
@@ -308,12 +349,34 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
                     const IconChip(icon: Icons.precision_manufacturing_rounded),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        team.teamName ?? team.number,
-                        style: theme.textTheme.titleMedium,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      child: number
+                          // Wide pages have no title bar: the number leads the
+                          // card, on flaps, over the name.
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Semantics(
+                                  header: true,
+                                  child: FlapText(team.number,
+                                      size: 18, introOnce: true),
+                                ),
+                                if (team.teamName != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    team.teamName!,
+                                    style: theme.textTheme.titleMedium,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ],
+                            )
+                          : Text(
+                              team.teamName ?? team.number,
+                              style: theme.textTheme.titleMedium,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                     ),
                   ],
                 ),
@@ -643,16 +706,22 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
   /// Your scouts' notes on this team (your group's, or this device's).
   Widget _notesTab() {
     final team = _team!;
-    return ListView(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-      children: [
-        // A comfortable reading width on a wide window, left-aligned with
-        // the tabs.
-        Align(
-          alignment: Alignment.topLeft,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 820),
-            child: ScoutNotesPanel(teamId: team.id, teamNumber: team.number),
+    return TabScroll(
+      storageKey: 'team-notes',
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+          // A comfortable reading width on a wide window, left-aligned with
+          // the tabs.
+          sliver: SliverToBoxAdapter(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 820),
+                child:
+                    ScoutNotesPanel(teamId: team.id, teamNumber: team.number),
+              ),
+            ),
           ),
         ),
       ],
@@ -723,19 +792,23 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
       future: _eventsFuture,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const SkeletonList(count: 4, cards: true);
+          return const TabState(
+              fill: false, child: SkeletonList(count: 4, cards: true));
         }
         if (snap.hasError) {
-          return ErrorState(error: snap.error, onRetry: _retry);
+          return TabState(
+              child: ErrorState(error: snap.error, onRetry: _retry));
         }
         // Time order, split where it matters: what's still ahead (soonest
         // first), then results (most recent first).
         final events = (snap.data ?? const <VexEvent>[]).toList()
           ..sort(VexEvent.byTime);
         if (events.isEmpty) {
-          return const EmptyState(
-            icon: Icons.event_busy_rounded,
-            message: 'No events for this team in the selected season.',
+          return const TabState(
+            child: EmptyState(
+              icon: Icons.event_busy_rounded,
+              message: 'No events for this team in the selected season.',
+            ),
           );
         }
         final ahead = events.where((e) => e.timePhase != 2).toList();
@@ -767,9 +840,15 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
         }
 
         // Each group is one board of rows, in time order.
-        List<Widget> group(String title, List<VexEvent> list) => [
-              // Headers only when there are two groups to tell apart.
-              if (ahead.isNotEmpty && played.isNotEmpty) SectionHeader(title),
+        // Headers only when there are two groups to tell apart; the one at
+        // the top of the tab sits 16 px under the tabs, like the other tabs'
+        // first board.
+        final headed = ahead.isNotEmpty && played.isNotEmpty;
+        List<Widget> group(String title, List<VexEvent> list,
+                {bool first = false}) =>
+            [
+              if (headed)
+                first ? _FirstHeader(title) : SectionHeader(title),
               GroupedColumn(children: [for (final e in list) row(e)]),
             ];
         final ranked = played.where((e) => byEvent[e.id] != null).length;
@@ -782,30 +861,42 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           // by side instead of one long column with empty row middles.
           final twoUp =
               box.maxWidth >= 820 && ahead.isNotEmpty && played.isNotEmpty;
-          return ListView(
-            padding:
-                EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-            children: [
-              if (twoUp)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          return TabScroll(
+            storageKey: 'team-events',
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                    16, headed ? 0 : 12, 16, scrollEndPadding(context)),
+                sliver: SliverList.list(
                   children: [
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: group('Upcoming', ahead))),
-                    const SizedBox(width: 16),
-                    Expanded(
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: group('Completed', played))),
+                    if (twoUp)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                              child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children:
+                                      group('Upcoming', ahead, first: true))),
+                          const SizedBox(width: 16),
+                          Expanded(
+                              child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children:
+                                      group('Completed', played, first: true))),
+                        ],
+                      )
+                    else ...[
+                      if (ahead.isNotEmpty)
+                        ...group('Upcoming', ahead, first: true),
+                      if (played.isNotEmpty) ...group('Completed', played),
+                    ],
+                    ?note,
                   ],
-                )
-              else ...[
-                if (ahead.isNotEmpty) ...group('Upcoming', ahead),
-                if (played.isNotEmpty) ...group('Completed', played),
-              ],
-              ?note,
+                ),
+              ),
             ],
           );
         });
@@ -826,17 +917,20 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
       future: _skillsFuture,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const SkeletonList(count: 7);
+          return const TabState(fill: false, child: SkeletonList(count: 7));
         }
         if (snap.hasError) {
-          return ErrorState(error: snap.error, onRetry: _retry);
+          return TabState(
+              child: ErrorState(error: snap.error, onRetry: _retry));
         }
         final runs = (snap.data ?? const <SkillRun>[]).toList()
           ..sort((a, b) => b.score.compareTo(a.score));
         if (runs.isEmpty) {
-          return const EmptyState(
-            icon: Icons.leaderboard_rounded,
-            message: 'No skills runs for this team in the selected season.',
+          return const TabState(
+            child: EmptyState(
+              icon: Icons.leaderboard_rounded,
+              message: 'No skills runs for this team in the selected season.',
+            ),
           );
         }
         final best = SeasonBestSkills.of(runs);
@@ -896,43 +990,57 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           // Wide: two boards side by side, the best runs down the left.
           if (box.maxWidth >= 760 && runs.length > 1) {
             final half = (runs.length + 1) ~/ 2;
-            return ListView(
-              padding: pad,
-              children: [
-                if (best != null) _seasonBest(best),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                        child: GroupedColumn(children: [
-                      for (final r in runs.sublist(0, half)) runCard(r),
-                    ])),
-                    const SizedBox(width: 16),
-                    Expanded(
-                        child: GroupedColumn(children: [
-                      for (final r in runs.sublist(half)) runCard(r),
-                    ])),
-                  ],
+            return TabScroll(
+              storageKey: 'team-skills',
+              slivers: [
+                SliverPadding(
+                  padding: pad,
+                  sliver: SliverList.list(
+                    children: [
+                      if (best != null) _seasonBest(best),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                              child: GroupedColumn(children: [
+                            for (final r in runs.sublist(0, half)) runCard(r),
+                          ])),
+                          const SizedBox(width: 16),
+                          Expanded(
+                              child: GroupedColumn(children: [
+                            for (final r in runs.sublist(half)) runCard(r),
+                          ])),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             );
           }
-          return ListView.builder(
-            padding: pad,
-            itemCount: runs.length + 1,
-            itemBuilder: (context, i) {
-              if (i == 0) {
-                return best == null
-                    ? const SizedBox.shrink()
-                    : _seasonBest(best);
-              }
-              final j = i - 1;
-              return GroupedRow(
-                index: j,
-                count: runs.length,
-                child: runCard(runs[j]),
-              );
-            },
+          return TabScroll(
+            storageKey: 'team-skills',
+            slivers: [
+              SliverPadding(
+                padding: pad,
+                sliver: SliverList.builder(
+                  itemCount: runs.length + 1,
+                  itemBuilder: (context, i) {
+                    if (i == 0) {
+                      return best == null
+                          ? const SizedBox.shrink()
+                          : _seasonBest(best);
+                    }
+                    final j = i - 1;
+                    return GroupedRow(
+                      index: j,
+                      count: runs.length,
+                      child: runCard(runs[j]),
+                    );
+                  },
+                ),
+              ),
+            ],
           );
         });
       },
@@ -995,16 +1103,19 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
       future: _awardsFuture,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const SkeletonList(count: 5);
+          return const TabState(fill: false, child: SkeletonList(count: 5));
         }
         if (snap.hasError) {
-          return ErrorState(error: snap.error, onRetry: _retry);
+          return TabState(
+              child: ErrorState(error: snap.error, onRetry: _retry));
         }
         final awards = snap.data ?? const <Award>[];
         if (awards.isEmpty) {
-          return const EmptyState(
-            icon: Icons.emoji_events_rounded,
-            message: 'No awards for this team in the selected season.',
+          return const TabState(
+            child: EmptyState(
+              icon: Icons.emoji_events_rounded,
+              message: 'No awards for this team in the selected season.',
+            ),
           );
         }
         Widget awardCard(Award a) {
@@ -1066,33 +1177,65 @@ class _TeamDetailScreenState extends ConsumerState<TeamDetailScreen>
           // Wide: two boards side by side, split down the middle.
           if (box.maxWidth >= 760 && awards.length > 1) {
             final half = (awards.length + 1) ~/ 2;
-            return ListView(
-              padding: pad,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                        child: GroupedColumn(children: [
-                      for (final a in awards.sublist(0, half)) awardCard(a),
-                    ])),
-                    const SizedBox(width: 16),
-                    Expanded(
-                        child: GroupedColumn(children: [
-                      for (final a in awards.sublist(half)) awardCard(a),
-                    ])),
-                  ],
+            return TabScroll(
+              storageKey: 'team-awards',
+              slivers: [
+                SliverPadding(
+                  padding: pad,
+                  sliver: SliverToBoxAdapter(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                            child: GroupedColumn(children: [
+                          for (final a in awards.sublist(0, half)) awardCard(a),
+                        ])),
+                        const SizedBox(width: 16),
+                        Expanded(
+                            child: GroupedColumn(children: [
+                          for (final a in awards.sublist(half)) awardCard(a),
+                        ])),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             );
           }
-          return ListView.builder(
-            padding: pad,
-            itemCount: awards.length,
-            itemBuilder: grouped(awards.length, (context, i) => awardCard(awards[i])),
+          return TabScroll(
+            storageKey: 'team-awards',
+            slivers: [
+              SliverPadding(
+                padding: pad,
+                sliver: SliverList.builder(
+                  itemCount: awards.length,
+                  itemBuilder: grouped(
+                      awards.length, (context, i) => awardCard(awards[i])),
+                ),
+              ),
+            ],
           );
         });
       },
+    );
+  }
+}
+
+/// A tab's first heading: [SectionHeader]'s type, with the 16 px the other
+/// tabs leave under the bar (SectionHeader's 28 closes a group before it).
+class _FirstHeader extends StatelessWidget {
+  final String title;
+  const _FirstHeader(this.title);
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelLarge?.copyWith(
+          letterSpacing: 1.8,
+          color: GlassPalette.of(context).textSecondary,
+        );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 16, 4, 10),
+      child: Text(title.toUpperCase(), style: style),
     );
   }
 }

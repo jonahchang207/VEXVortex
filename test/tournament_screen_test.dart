@@ -12,6 +12,7 @@ import 'package:vex_vortex/services/data_sync_service.dart';
 import 'package:vex_vortex/services/engine_params.dart';
 import 'package:vex_vortex/ui/screens/tournament_screen.dart';
 import 'package:vex_vortex/ui/theme/app_theme.dart';
+import 'package:vex_vortex/ui/widgets/detail_band.dart';
 import 'package:vex_vortex/utils/nn.dart';
 import 'package:vex_vortex/utils/trueskill.dart';
 
@@ -122,6 +123,28 @@ void main() {
     expect(tabs.dx, greaterThan(panel.dx + 300));
     expect(find.text('ALLIANCE SELECTION OUTLOOK'), findsOneWidget);
     expect(find.text('PICKS BOARD'), findsOneWidget);
+    await unmount(tester, rig);
+  });
+
+  testWidgets('desktop: one band, no app bar; refresh and stop in it',
+      (tester) async {
+    final rig = await pumpBoard(tester, size: const Size(1210, 756));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byTooltip('Refresh now'), findsOneWidget);
+    expect(find.byTooltip('Exit tournament mode'), findsOneWidget);
+    // The boards' tabs sit at the very top, level with the band.
+    expect(tester.getTopLeft(find.byType(TabBar)).dy, lessThan(8));
+    expect(tester.getSize(find.byType(TabBar)).height, DetailBand.height);
+    await unmount(tester, rig);
+  });
+
+  testWidgets('phone keeps its app bar with the same two actions',
+      (tester) async {
+    final rig = await pumpBoard(tester, size: const Size(390, 844));
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byTooltip('Refresh now'), findsOneWidget);
+    expect(find.byTooltip('Exit tournament mode'), findsOneWidget);
     await unmount(tester, rig);
   });
 

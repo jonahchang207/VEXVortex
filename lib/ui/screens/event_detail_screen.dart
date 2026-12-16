@@ -34,6 +34,7 @@ import '../widgets/app_title.dart';
 import '../widgets/board_motion.dart';
 import '../widgets/board_tabs.dart';
 import '../widgets/common.dart';
+import '../widgets/detail_band.dart';
 import '../widgets/dot_mesh_background.dart';
 import '../widgets/export_csv.dart';
 import '../widgets/flap.dart';
@@ -41,6 +42,7 @@ import '../widgets/forecast_section.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/leaderboard_tile.dart';
 import '../widgets/match_tile.dart';
+import '../widgets/nested_tabs.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/stats/event_boards.dart';
 import 'auth_screen.dart';
@@ -478,94 +480,123 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
     return AppTitle(
       title: AppPaths.titled(event.name),
       child: DotMeshBackground(
-      child: Scaffold(
-        appBar: AppBar(
-          leading: DetailPaneScope.closeButton(context),
-          title: Text(event.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          actions: [
-            Builder(builder: (context) {
-              final saved = ref.watch(favoritesProvider
-                  .select((s) => s.contains('event', event.id)));
-              return IconButton(
-                icon: Icon(saved
-                    ? Icons.bookmark_rounded
-                    : Icons.bookmark_outline_rounded),
-                tooltip: saved ? 'Remove from saved' : 'Save event',
-                onPressed: () async {
-                  final ok = await ref
-                      .read(favoritesProvider.notifier)
-                      .toggleEvent(event);
-                  if (!ok && context.mounted) {
-                    promptSignIn(context, 'saving');
-                  }
-                },
-              );
-            }),
-          ],
-        ),
-        body: SafeArea(
-          bottom: false,
-          child: webSelectable(LayoutBuilder(builder: (context, box) {
-            // Desktop (a wide page or pane): info and the at-a-glance grid in
-            // a sidebar; beside it the section tabs pinned on top of the
-            // section itself, so the page's navigation never scrolls away.
-            if (box.maxWidth >= 980) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 320,
-                    child: ListView(
-                      padding: EdgeInsets.fromLTRB(
-                          16, 4, 0, scrollEndPadding(context)),
-                      children: [
-                        _header(event),
-                        const SizedBox(height: 12),
-                        _glanceGrid(event),
-                      ],
-                    ),
+        // Wide (a wide page or pane) is decided here, once: it picks both the
+        // chrome (no app bar) and the layout.
+        child: LayoutBuilder(builder: (context, box) {
+          final desktop = box.maxWidth >= 980;
+          return Scaffold(
+            appBar: desktop
+                ? null
+                : AppBar(
+                    leading: DetailPaneScope.closeButton(context),
+                    title: Text(event.name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    actions: _actions(event),
                   ),
-                  // Sections pad their own left edge by 16, which is the gap
-                  // to the sidebar; the tab bar lines up with them.
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: _tabBar(),
-                        ),
-                        Expanded(child: _tabView()),
-                      ],
-                    ),
-                  ),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _header(event, strip: true),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: _tabBar(),
-                ),
-                Expanded(child: _tabView()),
-              ],
-            );
-          })),
-        ),
+            body: SafeArea(
+              bottom: false,
+              child: webSelectable(
+                  desktop ? _desktopBody(event) : _phoneBody(event)),
+            ),
+          );
+        }),
       ),
+    );
+  }
+
+  List<Widget> _actions(VexEvent event) => [
+        Builder(builder: (context) {
+          final saved = ref.watch(
+              favoritesProvider.select((s) => s.contains('event', event.id)));
+          return IconButton(
+            icon: Icon(
+                saved ? Icons.bookmark_rounded : Icons.bookmark_outline_rounded),
+            tooltip: saved ? 'Remove from saved' : 'Save event',
+            onPressed: () async {
+              final ok =
+                  await ref.read(favoritesProvider.notifier).toggleEvent(event);
+              if (!ok && context.mounted) {
+                promptSignIn(context, 'saving');
+              }
+            },
+          );
+        }),
+      ];
+
+  /// Desktop: info and the at-a-glance grid in a sidebar under one 46 px band
+  /// (back, actions); beside it the section tabs pinned on top of the section
+  /// itself, so the page's navigation never scrolls away.
+  Widget _desktopBody(VexEvent event) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 320,
+          child: Column(
+            children: [
+              DetailBand(actions: _actions(event)),
+              Expanded(
+                child: ListView(
+                  padding:
+                      EdgeInsets.fromLTRB(16, 12, 0, scrollEndPadding(context)),
+                  children: [
+                    _header(event, title: true),
+                    const SizedBox(height: 12),
+                    _glanceGrid(event),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Sections pad their own left edge by 16, which is the gap
+        // to the sidebar; the tab bar lines up with them.
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _tabBar(),
+              ),
+              Expanded(child: _tabView()),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Phone: the header card scrolls away with the page; the tabs pin under
+  /// the app bar and each tab's list takes the rest.
+  Widget _phoneBody(VexEvent event) {
+    return NestedScrollView(
+      headerSliverBuilder: (context, _) => [
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverToBoxAdapter(child: _header(event, strip: true)),
+        ),
+        SliverOverlapAbsorber(
+          handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
+          sliver: SliverPersistentHeader(
+            pinned: true,
+            delegate: PinnedTabsDelegate(
+              background: Theme.of(context).colorScheme.surface,
+              child: _tabBar(),
+            ),
+          ),
+        ),
+      ],
+      body: NestedTabsScope(
+        overlap: PinnedTabsDelegate.height,
+        child: _tabView(),
       ),
     );
   }
 
   // Hero pair: search/home cards morph into this header. Under Reduce
   // Motion the flight is off (HeroMode), so the page simply appears.
-  Widget _header(VexEvent event, {bool strip = false}) {
+  Widget _header(VexEvent event, {bool strip = false, bool title = false}) {
     final theme = Theme.of(context);
     final glass = GlassPalette.of(context);
     return HeroMode(
@@ -578,6 +609,17 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Wide pages have no title bar: the name leads the card.
+                if (title) ...[
+                  Semantics(
+                    header: true,
+                    child: Text(event.name,
+                        style: theme.textTheme.titleLarge,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                  const SizedBox(height: 12),
+                ],
                 Row(
                   children: [
                     const IconChip(icon: Icons.event_rounded),
@@ -668,13 +710,16 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
   Widget _tabView() => TabBarView(
         controller: _tabs,
         children: [
-          _matchesTab(),
-          _rankingsTab(),
+          // Tabs whose scroll view isn't ours (the stat boards, the forecast)
+          // or that keep a division picker above it are padded below the
+          // pinned bar instead of injecting its overlap.
+          TabPad(child: _matchesTab()),
+          TabPad(child: _rankingsTab()),
           _teamsTab(),
           _skillsTab(),
           _awardsTab(),
-          _forecastTab(),
-          _picksTab(),
+          TabPad(child: _forecastTab()),
+          TabPad(child: _picksTab()),
         ],
       );
 
@@ -1464,16 +1509,19 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
       future: _teamsFuture,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const SkeletonList(count: 8);
+          return const TabState(fill: false, child: SkeletonList(count: 8));
         }
         if (snap.hasError) {
-          return ErrorState(error: snap.error, onRetry: _retry);
+          return TabState(
+              child: ErrorState(error: snap.error, onRetry: _retry));
         }
         final teams = snap.data ?? const <Team>[];
         if (teams.isEmpty) {
-          return const EmptyState(
-            icon: Icons.groups_rounded,
-            message: 'No team list available for this event.',
+          return const TabState(
+            child: EmptyState(
+              icon: Icons.groups_rounded,
+              message: 'No team list available for this event.',
+            ),
           );
         }
         final event = _event!;
@@ -1509,44 +1557,51 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                   fieldRank: fieldRank[teams[j].id],
                   fieldSize: ratings.length,
                   record: records[teams[j].id]);
-              return ListView.builder(
-                padding: EdgeInsets.fromLTRB(
-                    16, 12, 16, scrollEndPadding(context)),
-                itemCount: perColumn + 2,
-                itemBuilder: (context, i) {
-                  if (i == 0) {
-                    return _BoardCaption('REGISTERED TEAMS',
-                        trailing: ratings.isEmpty
-                            ? '${teams.length} TEAMS'
-                            : '${ratings.length} OF ${teams.length} RATED');
-                  }
-                  if (i == 1) {
-                    return wide ? _teamsHeader() : const SizedBox.shrink();
-                  }
-                  final line = i - 2;
-                  if (columns == 1) {
-                    return GroupedRow(
-                        index: line, count: teams.length, child: row(line));
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (var c = 0; c < columns; c++) ...[
-                        if (c > 0) const SizedBox(width: 16),
-                        Expanded(
-                          child: () {
-                            final j = c * perColumn + line;
-                            final inColumn = math.min(
-                                perColumn, teams.length - c * perColumn);
-                            if (line >= inColumn) return const SizedBox();
-                            return GroupedRow(
-                                index: line, count: inColumn, child: row(j));
-                          }(),
-                        ),
-                      ],
-                    ],
-                  );
-                },
+              return TabScroll(
+                storageKey: 'event-teams',
+                slivers: [
+                  SliverPadding(
+                    padding: EdgeInsets.fromLTRB(
+                        16, 12, 16, scrollEndPadding(context)),
+                    sliver: SliverList.builder(
+                      itemCount: perColumn + 2,
+                      itemBuilder: (context, i) {
+                        if (i == 0) {
+                          return _BoardCaption('REGISTERED TEAMS',
+                              trailing: ratings.isEmpty
+                                  ? '${teams.length} TEAMS'
+                                  : '${ratings.length} OF ${teams.length} RATED');
+                        }
+                        if (i == 1) {
+                          return wide ? _teamsHeader() : const SizedBox.shrink();
+                        }
+                        final line = i - 2;
+                        if (columns == 1) {
+                          return GroupedRow(
+                              index: line, count: teams.length, child: row(line));
+                        }
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var c = 0; c < columns; c++) ...[
+                              if (c > 0) const SizedBox(width: 16),
+                              Expanded(
+                                child: () {
+                                  final j = c * perColumn + line;
+                                  final inColumn = math.min(
+                                      perColumn, teams.length - c * perColumn);
+                                  if (line >= inColumn) return const SizedBox();
+                                  return GroupedRow(
+                                      index: line, count: inColumn, child: row(j));
+                                }(),
+                              ),
+                            ],
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
               );
             });
           },
@@ -1704,16 +1759,19 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
       future: _skillsFuture,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const SkeletonList(count: 8);
+          return const TabState(fill: false, child: SkeletonList(count: 8));
         }
         if (snap.hasError) {
-          return ErrorState(error: snap.error, onRetry: _retry);
+          return TabState(
+              child: ErrorState(error: snap.error, onRetry: _retry));
         }
         final standings = SkillsStanding.fromRuns(snap.data ?? const []);
         if (standings.isEmpty) {
-          return const EmptyState(
-            icon: Icons.leaderboard_rounded,
-            message: 'No skills runs recorded at this event yet.',
+          return const TabState(
+            child: EmptyState(
+              icon: Icons.leaderboard_rounded,
+              message: 'No skills runs recorded at this event yet.',
+            ),
           );
         }
         final names = ref
@@ -1722,39 +1780,42 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
                 .valueOrNull ??
             const <int, String>{};
         final myTeamId = _myTeamId;
-        return Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _BoardCaption(
-                'SKILLS STANDINGS',
-                trailing: '${standings.length} TEAMS',
-                action: ExportCsvButton(
-                  fileBase: '${_event?.name ?? 'event'} skills',
-                  build: () => (
-                    [
-                      'Rank', 'Team number', 'Team name', 'Driver',
-                      'Programming', 'Combined',
-                    ],
-                    [
-                      for (final (i, s) in standings.indexed)
-                        [
-                          i + 1,
-                          s.team.name,
-                          names[s.team.id],
-                          s.driverBest,
-                          s.programmingBest,
-                          s.combined,
-                        ],
-                    ],
+        return TabScroll(
+          storageKey: 'event-skills',
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _BoardCaption(
+                  'SKILLS STANDINGS',
+                  trailing: '${standings.length} TEAMS',
+                  action: ExportCsvButton(
+                    fileBase: '${_event?.name ?? 'event'} skills',
+                    build: () => (
+                      [
+                        'Rank', 'Team number', 'Team name', 'Driver',
+                        'Programming', 'Combined',
+                      ],
+                      [
+                        for (final (i, s) in standings.indexed)
+                          [
+                            i + 1,
+                            s.team.name,
+                            names[s.team.id],
+                            s.driverBest,
+                            s.programmingBest,
+                            s.combined,
+                          ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-            Expanded(
-              child: ListView.builder(
-                padding:
-                    EdgeInsets.fromLTRB(16, 0, 16, scrollEndPadding(context)),
+            SliverPadding(
+              padding:
+                  EdgeInsets.fromLTRB(16, 0, 16, scrollEndPadding(context)),
+              sliver: SliverList.builder(
                 itemCount: standings.length,
                 itemBuilder: grouped(
                     standings.length,
@@ -1780,48 +1841,65 @@ class _EventDetailScreenState extends ConsumerState<EventDetailScreen>
       future: _awardsFuture,
       builder: (context, snap) {
         if (snap.connectionState != ConnectionState.done) {
-          return const SkeletonList(count: 5);
+          return const TabState(fill: false, child: SkeletonList(count: 5));
         }
         if (snap.hasError) {
-          return ErrorState(error: snap.error, onRetry: _retry);
+          return TabState(
+              child: ErrorState(error: snap.error, onRetry: _retry));
         }
         final awards = (snap.data ?? const <Award>[]).toList()
           ..sort((a, b) => (a.order ?? 999).compareTo(b.order ?? 999));
         if (awards.isEmpty) {
-          return const EmptyState(
-            icon: Icons.emoji_events_rounded,
-            message: 'Awards haven\'t been announced yet.',
+          return const TabState(
+            child: EmptyState(
+              icon: Icons.emoji_events_rounded,
+              message: 'Awards haven\'t been announced yet.',
+            ),
           );
         }
         return LayoutBuilder(builder: (context, box) {
           final columns = _boardColumns(box.maxWidth, 760, null);
+          final padding =
+              EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context));
           if (columns == 1) {
-            return ListView.builder(
-              padding:
-                  EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-              itemCount: awards.length,
-              itemBuilder: grouped(
-                  awards.length, (context, i) => _awardRow(awards[i])),
+            return TabScroll(
+              storageKey: 'event-awards',
+              slivers: [
+                SliverPadding(
+                  padding: padding,
+                  sliver: SliverList.builder(
+                    itemCount: awards.length,
+                    itemBuilder: grouped(
+                        awards.length, (context, i) => _awardRow(awards[i])),
+                  ),
+                ),
+              ],
             );
           }
           // Column-major, so the ceremony order reads down each column.
           final perColumn = (awards.length / columns).ceil();
-          return ListView(
-            padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var c = 0; c < columns; c++) ...[
-                    if (c > 0) const SizedBox(width: 16),
-                    Expanded(
-                      child: GroupedColumn(children: [
-                        for (final a in awards.skip(c * perColumn).take(perColumn))
-                          _awardRow(a),
-                      ]),
-                    ),
-                  ],
-                ],
+          return TabScroll(
+            storageKey: 'event-awards',
+            slivers: [
+              SliverPadding(
+                padding: padding,
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var c = 0; c < columns; c++) ...[
+                        if (c > 0) const SizedBox(width: 16),
+                        Expanded(
+                          child: GroupedColumn(children: [
+                            for (final a
+                                in awards.skip(c * perColumn).take(perColumn))
+                              _awardRow(a),
+                          ]),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
             ],
           );
