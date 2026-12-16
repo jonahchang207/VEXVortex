@@ -134,138 +134,268 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
       ref.invalidate(skillsLeaderboardProvider);
       await ref.read(skillsLeaderboardProvider.future);
     } else if (_tabs.index == RanksBoard.season.index) {
-      ref.invalidate(scorecardProvider);
-      ref.invalidate(seasonRecordsProvider);
-      await Future.wait([
-        ref.read(scorecardProvider.future),
-        ref.read(seasonRecordsProvider.future),
-      ]);
+      await _refreshSeason();
     } else {
       ref.invalidate(trueSkillLeaderboardProvider);
       await ref.read(trueSkillLeaderboardProvider.future);
     }
   }
 
+  Future<void> _refreshSeason() async {
+    ref.invalidate(scorecardProvider);
+    ref.invalidate(seasonRecordsProvider);
+    await Future.wait([
+      ref.read(scorecardProvider.future),
+      ref.read(seasonRecordsProvider.future),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final railed = context.layoutSize.hasRail;
 
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text('Leaderboards',
-                      style: theme.textTheme.headlineMedium),
+          // No title row: the top bar's lit RANKS (desktop) or the bottom
+          // bar's (phone) already names the page. Screen readers still get
+          // the heading (a 1 px node: an empty one is dropped from the
+          // semantics tree).
+          Positioned(
+            left: 0,
+            top: 0,
+            width: 1,
+            height: 1,
+            child: Semantics(
+              header: true,
+              label: 'Leaderboards',
+              child: const SizedBox.expand(),
+            ),
+          ),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (railed)
+                _toolbar()
+              else
+                // Open tab in ink over a red rule; spread, as two or three tabs
+                // share a phone's row. Fixed; everything under it scrolls.
+                BoardTabBar(
+                  controller: _tabs,
+                  labels: _tabLabels,
+                  spread: true,
                 ),
-                // No pull-to-refresh with a mouse: desktop gets a button.
-                if (context.layoutSize.hasRail)
-                  IconButton(
-                    tooltip: 'Refresh',
-                    onPressed: _refresh,
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
-              ],
-            ),
-          ),
-          // Open tab in ink over a red rule; labels line up with the content
-          // edge and the hairline runs the pane's full width. Spread on a
-          // phone, where two tabs share the row.
-          BoardTabBar(
-            controller: _tabs,
-            labels: const ['Skills runs', 'TrueSkill', 'Season'],
-            spread: !context.layoutSize.hasRail,
-          ),
-          // Fixed above the boards: it never scrolls away with them. The
-          // Season tab has nothing to search or scope, so it has no row.
-          ListenableBuilder(
-            listenable: _tabs,
-            builder: (context, _) => _tabs.index == RanksBoard.season.index
-                ? const SizedBox(height: 12)
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: _controls(),
-                  ),
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [
-                _skillsTab(),
-                _trueSkillTab(),
-                _seasonTab(),
-              ],
-            ),
+              Expanded(
+                child: TabBarView(
+                  controller: _tabs,
+                  children: [
+                    _skillsTab(),
+                    _trueSkillTab(),
+                    _seasonTab(),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  /// Team search and (on the Skills tab) the season/event scope, in one
-  /// fixed row from 700 px of width: search 2 parts, scope 3, both 48 high
-  /// so the row never changes height between tabs. Narrower, they stack.
-  /// TrueSkill has no scope, so its search takes the whole row.
-  Widget _controls() => LayoutBuilder(
+  static const _tabLabels = ['Skills runs', 'TrueSkill', 'Season'];
+
+  /// Tabs + search + scope + export + refresh in one row; the tabs get what
+  /// the controls leave (they scroll when it is less than they need).
+  static const double _oneRowWidth = 1100;
+  static const double _toolbarSearchWidth = 280;
+  static const double _toolbarScopeWidth = 320;
+
+  /// Desktop's board header, from 700 px. One 46 px row when the pane is
+  /// wide enough for tabs and the open tab's controls side by side; else the
+  /// tabs row (export and refresh at its right end) over the controls row.
+  /// Never more than those two (a narrow pane stacks scope under search).
+  Widget _toolbar() => LayoutBuilder(
         builder: (context, constraints) => ListenableBuilder(
           listenable: _tabs,
           builder: (context, _) {
-            final skills = _tabs.index == RanksBoard.skills.index;
-            final search = SizedBox(
-              height: _controlHeight,
-              child: _BoardSearchField(
-                controller: _search,
-                onChanged: _onQueryChanged,
-                onClear: _clearQuery,
-              ),
-            );
-            if (constraints.maxWidth >= 700) {
-              return Row(
-                children: [
-                  Expanded(flex: skills ? 2 : 1, child: search),
+            final glass = GlassPalette.of(context);
+            final width = constraints.maxWidth;
+            final board = RanksBoard.values[_tabs.index];
+            final skills = board == RanksBoard.skills;
+            final controls = board != RanksBoard.season;
+            final export = controls && _hasExport(board);
+            final oneRow = width >= _oneRowWidth;
+            // Hairline under the whole row, not just under the tabs.
+            Widget row(List<Widget> children) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: glass.border)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: BoardTabBar(
+                          controller: _tabs,
+                          labels: _tabLabels,
+                        ),
+                      ),
+                      ...children,
+                      const SizedBox(width: 8),
+                    ],
+                  ),
+                );
+            if (oneRow) {
+              return row([
+                if (controls) ...[
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: _toolbarSearchWidth,
+                    child: _searchField(_toolbarHeight),
+                  ),
                   if (skills) ...[
                     const SizedBox(width: 12),
-                    Expanded(flex: 3, child: _scopePicker()),
+                    SizedBox(
+                      width: _toolbarScopeWidth,
+                      child: _scopePicker(_toolbarHeight),
+                    ),
                   ],
                 ],
-              );
+                if (export) _exportButton(board),
+                _refreshButton(),
+              ]);
             }
+            final stacked = width < 700;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 460),
-                    child: search,
-                  ),
-                ),
-                if (skills) ...[
-                  const SizedBox(height: 8),
-                  _scopePicker(),
-                ],
+                row([
+                  if (export && !stacked) _exportButton(board),
+                  _refreshButton(),
+                ]),
+                if (controls)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: stacked
+                        ? _stackedControls(
+                            skills: skills,
+                            trailing: export ? _exportButton(board) : null,
+                          )
+                        : _rowControls(skills: skills),
+                  )
+                else
+                  const SizedBox(height: 12),
               ],
             );
           },
         ),
       );
 
+  /// A narrow window's controls (and the phone's): search on top, scope
+  /// under it, both 48 high. [trailing] sits at the end of the search row.
+  Widget _stackedControls({required bool skills, Widget? trailing}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 460),
+                    child: _searchField(_controlHeight),
+                  ),
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
+          if (skills) ...[
+            const SizedBox(height: 8),
+            _scopePicker(_controlHeight),
+          ],
+        ],
+      );
+
+  /// Team search and (on the Skills tab) the season/event scope in one row,
+  /// search 2 parts, scope 3, both 48 high so the row never changes height
+  /// between tabs. TrueSkill has no scope, so its search takes the row.
+  Widget _rowControls({required bool skills}) => Row(
+        children: [
+          Expanded(flex: skills ? 2 : 1, child: _searchField(_controlHeight)),
+          if (skills) ...[
+            const SizedBox(width: 12),
+            Expanded(flex: 3, child: _scopePicker(_controlHeight)),
+          ],
+        ],
+      );
+
+  Widget _searchField(double height) => SizedBox(
+        height: height,
+        child: _BoardSearchField(
+          controller: _search,
+          onChanged: _onQueryChanged,
+          onClear: _clearQuery,
+          dense: height < _controlHeight,
+        ),
+      );
+
+  Widget _refreshButton() => IconButton(
+        tooltip: 'Refresh',
+        onPressed: _refresh,
+        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+        padding: EdgeInsets.zero,
+        icon: const Icon(Icons.refresh_rounded),
+      );
+
+  /// Whether the open board has rows to export (none while loading or empty).
+  bool _hasExport(RanksBoard board) => switch (board) {
+        RanksBoard.skills =>
+          ref.watch(skillsLeaderboardProvider).valueOrNull?.data.isNotEmpty ??
+              false,
+        RanksBoard.trueSkill => ref
+                .watch(trueSkillLeaderboardProvider)
+                .valueOrNull
+                ?.standings
+                .isNotEmpty ??
+            false,
+        RanksBoard.season => false,
+      };
+
+  // The CSV of the board as shown now (search and column sort applied),
+  // refreshed each time the board lays out. The export button can sit in the
+  // toolbar, outside the boards, so it reads these when tapped.
+  (List<String>, List<List<Object?>>) Function()? _skillsCsv;
+  (List<String>, List<List<Object?>>) Function()? _trueSkillCsv;
+
+  Widget _exportButton(RanksBoard board) {
+    final skills = board == RanksBoard.skills;
+    return ExportCsvButton(
+      fileBase: skills
+          ? '${ref.watch(leaderboardEventProvider)?.name ?? 'season'} skills '
+              'top ${AppConstants.leaderboardLimit}'
+          : 'trueskill top ${AppConstants.leaderboardLimit}',
+      build: () =>
+          (skills ? _skillsCsv : _trueSkillCsv)?.call() ?? (const [], const []),
+    );
+  }
+
   static const double _controlHeight = 48;
+
+  /// The toolbar row's fields: 40 inside its 46 px row (a pointer, not a
+  /// thumb, reaches them).
+  static const double _toolbarHeight = 40;
 
   /// Which events the skills board reads: the season's Signature/Worlds and
   /// the user's own events, or one event.
-  Widget _scopePicker() {
+  Widget _scopePicker(double height) {
     final glass = GlassPalette.of(context);
     final theme = Theme.of(context);
     final scoped = ref.watch(leaderboardEventProvider);
     final choices = ref.watch(leaderboardScopeChoicesProvider);
     return SizedBox(
-      height: _controlHeight,
+      height: height,
       child: GlassContainer(
         padding: const EdgeInsets.symmetric(horizontal: 14),
         bevel: 10,
@@ -316,45 +446,58 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
         scored.valueOrNull != null ||
         !(records.valueOrNull?.isEmpty ?? true) ||
         (skills?.valueOrNull?.data.isNotEmpty ?? false);
+    // Pull to refresh: on a phone this is the only way to reload the tab.
     if (!hasData && !loading) {
-      return const EmptyState(
-        icon: Icons.insights_rounded,
-        message:
-            'No season records or model results yet. They appear once '
-            'matches have been played and priced.',
+      return RefreshIndicator(
+        onRefresh: _refreshSeason,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: const [
+            EmptyState(
+              icon: Icons.insights_rounded,
+              message:
+                  'No season records or model results yet. They appear once '
+                  'matches have been played and priced.',
+            ),
+          ],
+        ),
       );
     }
     return LayoutBuilder(
       builder: (context, constraints) {
         final sideBySide = constraints.maxWidth >= 900;
-        return ListView(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, scrollEndPadding(context)),
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                'This season at a glance: standout matches and how the '
-                'prediction model is doing.',
-                style: Theme.of(
-                  context,
-                ).textTheme.labelLarge?.copyWith(color: glass.textSecondary),
+        return RefreshIndicator(
+          onRefresh: _refreshSeason,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'This season at a glance: standout matches and how the '
+                  'prediction model is doing.',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelLarge?.copyWith(color: glass.textSecondary),
+                ),
               ),
-            ),
-            if (sideBySide)
-              const Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: SeasonRecordsCard()),
-                  SizedBox(width: 16),
-                  Expanded(child: ScorecardCard()),
-                ],
-              )
-            else ...const [
-              SeasonRecordsCard(),
-              SizedBox(height: 16),
-              ScorecardCard(),
+              if (sideBySide)
+                const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: SeasonRecordsCard()),
+                    SizedBox(width: 16),
+                    Expanded(child: ScorecardCard()),
+                  ],
+                )
+              else ...const [
+                SeasonRecordsCard(),
+                SizedBox(height: 16),
+                ScorecardCard(),
+              ],
             ],
-          ],
+          ),
         );
       },
     );
@@ -372,12 +515,12 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
     final standingsAsync = ref.watch(skillsLeaderboardProvider);
     final sort = ref.watch(skillsSortProvider);
     final myNumber = ref.watch(settingsProvider.select((s) => s.teamNumber));
+    final railed = context.layoutSize.hasRail;
 
     // Which score decides the 100 on the board. Wide boards do this from the
-    // column headers instead.
-    final sortChips = Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
+    // column headers instead. On a phone the CSV export rides the same row.
+    final chips = Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           for (final s in SkillsSort.values) ...[
             TapTarget(
@@ -401,15 +544,29 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
             const SizedBox(width: 8),
           ],
         ],
-      ),
     );
+    final sortChips = railed
+        ? Padding(padding: const EdgeInsets.only(bottom: 8), child: chips)
+        : SizedBox(
+            height: 44,
+            child: Row(
+              children: [
+                chips,
+                const Spacer(),
+                if (_hasExport(RanksBoard.skills))
+                  _exportButton(RanksBoard.skills),
+              ],
+            ),
+          );
 
     return LayoutBuilder(builder: (context, constraints) {
       final wide = _isWide(constraints.maxWidth);
 
       // One scroll view for both widths. Its rows are built on demand
       // (SliverList.builder), so the 100-row board never lays out more than
-      // what is on screen; the search field above it stays put.
+      // what is on screen. On a phone the search and scope are its first
+      // slivers (they scroll away with the list); on desktop they sit in the
+      // toolbar above.
       return RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(skillsLeaderboardProvider);
@@ -419,7 +576,15 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
           physics: const AlwaysScrollableScrollPhysics(),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           slivers: [
-            // The scope picker lives in the fixed controls row above.
+            // A list sliver, not a box adapter: a focused search field is
+            // kept alive when it scrolls off, so the keyboard stays up.
+            if (!railed)
+              SliverList.list(children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: _stackedControls(skills: true),
+                ),
+              ]),
             const SliverToBoxAdapter(child: SizedBox(height: 12)),
             if (!wide)
               SliverPadding(
@@ -487,6 +652,26 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
                         [matching, names, _skillsOrder, _skillsAscending],
                         () => _orderSkills(matching, names))
                     : matching;
+                _skillsCsv = () => (
+                      [
+                        'Rank', 'Team number', 'Team name', 'Driver',
+                        'Programming', 'Combined', 'Driver attempts',
+                        'Programming attempts',
+                      ],
+                      [
+                        for (final (rank, s) in rows)
+                          [
+                            rank,
+                            s.team.name,
+                            names[s.team.id],
+                            s.driverBest,
+                            s.programmingBest,
+                            s.combined,
+                            s.driverAttempts,
+                            s.programmingAttempts,
+                          ],
+                      ],
+                    );
                 return [
                   if (result.fromCache && scoped != null)
                     SliverPadding(
@@ -496,40 +681,13 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
                             StaleDataBanner(lastUpdated: result.lastUpdated),
                       ),
                     ),
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    sliver: SliverToBoxAdapter(
-                      child: _exportRow(
-                        caption: _searching
-                            ? _resultCaption(rows.length, ranked.length)
-                            : null,
-                        button: ExportCsvButton(
-                          fileBase: '${scoped?.name ?? 'season'} skills '
-                              'top ${AppConstants.leaderboardLimit}',
-                          build: () => (
-                            [
-                              'Rank', 'Team number', 'Team name', 'Driver',
-                              'Programming', 'Combined', 'Driver attempts',
-                              'Programming attempts',
-                            ],
-                            [
-                              for (final (rank, s) in rows)
-                                [
-                                  rank,
-                                  s.team.name,
-                                  names[s.team.id],
-                                  s.driverBest,
-                                  s.programmingBest,
-                                  s.combined,
-                                  s.driverAttempts,
-                                  s.programmingAttempts,
-                                ],
-                            ],
-                          ),
-                        ),
+                  if (_searching)
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      sliver: SliverToBoxAdapter(
+                        child: _resultCaption(rows.length, ranked.length),
                       ),
                     ),
-                  ),
                   if (wide && rows.isNotEmpty)
                     _stickyHeader(_skillsHeader(sort)),
                   if (rows.isEmpty)
@@ -671,159 +829,178 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
     final theme = Theme.of(context);
     final boardAsync = ref.watch(trueSkillLeaderboardProvider);
     final myNumber = ref.watch(settingsProvider.select((s) => s.teamNumber));
+    final railed = context.layoutSize.hasRail;
 
     return LayoutBuilder(builder: (context, constraints) {
       final wide = _isWide(constraints.maxWidth);
+      // One scroll view in every state, so a phone's search field (its first
+      // sliver) stays put while the board loads, errs or fills.
       return RefreshIndicator(
         onRefresh: () async {
           ref.invalidate(trueSkillLeaderboardProvider);
           await ref.read(trueSkillLeaderboardProvider.future);
         },
-        child: boardAsync.when(
-          data: (board) {
-            if (board.standings.isEmpty) {
-              return ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context)),
-                children: const [
-                  EmptyState(
-                    icon: Icons.insights_rounded,
-                    message:
-                        'No TrueSkill board for this season yet — it\'s '
-                        'early. Ratings appear as soon as season matches '
-                        'are played and synced. Pull to refresh.',
-                  ),
-                ],
-              );
-            }
-            // Rank is the team's place on the board, kept through searching
-            // and column sorts.
-            final (ranked, key) = _trueSkillRanked(
-              [board.standings],
-              () {
-                final ranked = [
-                  for (final (i, s) in board.standings
-                      .take(AppConstants.leaderboardLimit)
-                      .indexed)
-                    (i + 1, s),
-                ];
-                // One batched request for the visible rows' real names (the
-                // same fetch also feeds search: school, robot, location).
-                return (ranked, teamNamesKey(ranked.map((r) => r.$2.teamId)));
-              },
-            );
-            final names =
-                ref.watch(teamNamesProvider(key)).valueOrNull ?? const {};
-            final teams =
-                ref.watch(teamRecordsProvider(key)).valueOrNull ?? const {};
-            final matching = _searching
-                ? _trueSkillMatching(
-                    [ranked, teams, _query],
-                    () => _matching(ranked, teams,
-                        idOf: (s) => s.teamId, numberOf: (s) => s.teamNumber))
-                : ranked;
-            final rows = wide
-                ? _trueSkillRows(
-                    [matching, _trueSkillOrder, _trueSkillAscending],
-                    () => _orderTrueSkill(matching))
-                : matching;
-
-            final info = GlassContainer(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              bevel: 10,
-              margin: const EdgeInsets.only(bottom: 10),
-              child: Text(
-                board.precomputed
-                    // Deliberately no match count here: the query returns
-                    // the season's top slice, so any total derived from it
-                    // describes the slice, not the season, and the old
-                    // "~N matches" was simply wrong.
-                    ? 'Season-wide Microsoft TrueSkill (qualification '
-                        'matches only), ranked by μ − 3σ · top '
-                        '${board.standings.length} teams · synced '
-                        '${DateHelpers.relative(board.syncedAt)}'
-                    : 'Computed on-device (Microsoft TrueSkill) from '
-                        '${board.matchCount} matches across ${board.eventCount} '
-                        'event${board.eventCount == 1 ? '' : 's'} this season. '
-                        'Grows as you browse events.',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: glass.textSecondary),
-              ),
-            );
-
-            // One scroll view for both widths, rows built on demand; the
-            // search field above it stays put while the board scrolls.
-            return CustomScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              keyboardDismissBehavior:
-                  ScrollViewKeyboardDismissBehavior.onDrag,
-              slivers: [
-                SliverPadding(
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          slivers: [
+            // A list sliver, not a box adapter: a focused search field is
+            // kept alive when it scrolls off, so the keyboard stays up.
+            if (!railed)
+              SliverList.list(children: [
+                Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  sliver: SliverToBoxAdapter(
-                    child: _exportRow(
-                      caption: _searching
-                          ? _resultCaption(rows.length, ranked.length)
-                          : info,
-                      button: ExportCsvButton(
-                        fileBase:
-                            'trueskill top ${AppConstants.leaderboardLimit}',
-                        build: () => (
-                          [
-                            'Rank', 'Team number', 'Team name', 'TrueSkill',
-                            'Mu', 'Sigma', 'Matches',
-                          ],
-                          [
-                            for (final (rank, s) in rows)
-                              [
-                                rank,
-                                s.teamNumber,
-                                names[s.teamId],
-                                s.rating.conservative,
-                                s.rating.mu,
-                                s.rating.sigma,
-                                s.played,
-                              ],
-                          ],
+                  child: _stackedControls(skills: false),
+                ),
+              ]),
+            ...boardAsync.when(
+              data: (board) {
+                if (board.standings.isEmpty) {
+                  return [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: EmptyState(
+                          icon: Icons.insights_rounded,
+                          message:
+                              'No TrueSkill board for this season yet — it\'s '
+                              'early. Ratings appear as soon as season matches '
+                              'are played and synced. Pull to refresh.',
                         ),
                       ),
                     ),
+                  ];
+                }
+                // Rank is the team's place on the board, kept through searching
+                // and column sorts.
+                final (ranked, key) = _trueSkillRanked(
+                  [board.standings],
+                  () {
+                    final ranked = [
+                      for (final (i, s) in board.standings
+                          .take(AppConstants.leaderboardLimit)
+                          .indexed)
+                        (i + 1, s),
+                    ];
+                    // One batched request for the visible rows' real names (the
+                    // same fetch also feeds search: school, robot, location).
+                    return (ranked, teamNamesKey(ranked.map((r) => r.$2.teamId)));
+                  },
+                );
+                final names =
+                    ref.watch(teamNamesProvider(key)).valueOrNull ?? const {};
+                final teams =
+                    ref.watch(teamRecordsProvider(key)).valueOrNull ?? const {};
+                final matching = _searching
+                    ? _trueSkillMatching(
+                        [ranked, teams, _query],
+                        () => _matching(ranked, teams,
+                            idOf: (s) => s.teamId, numberOf: (s) => s.teamNumber))
+                    : ranked;
+                final rows = wide
+                    ? _trueSkillRows(
+                        [matching, _trueSkillOrder, _trueSkillAscending],
+                        () => _orderTrueSkill(matching))
+                    : matching;
+
+                final info = GlassContainer(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  bevel: 10,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    board.precomputed
+                        // Deliberately no match count here: the query returns
+                        // the season's top slice, so any total derived from it
+                        // describes the slice, not the season, and the old
+                        // "~N matches" was simply wrong.
+                        ? 'Season-wide Microsoft TrueSkill (qualification '
+                            'matches only), ranked by μ − 3σ · top '
+                            '${board.standings.length} teams · synced '
+                            '${DateHelpers.relative(board.syncedAt)}'
+                        : 'Computed on-device (Microsoft TrueSkill) from '
+                            '${board.matchCount} matches across ${board.eventCount} '
+                            'event${board.eventCount == 1 ? '' : 's'} this season. '
+                            'Grows as you browse events.',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: glass.textSecondary),
                   ),
-                ),
-                if (wide && rows.isNotEmpty)
-                  _stickyHeader(_trueSkillHeader()),
-                if (rows.isEmpty)
-                  SliverToBoxAdapter(child: _noMatch())
-                else
+                );
+
+                _trueSkillCsv = () => (
+                      [
+                        'Rank', 'Team number', 'Team name', 'TrueSkill',
+                        'Mu', 'Sigma', 'Matches',
+                      ],
+                      [
+                        for (final (rank, s) in rows)
+                          [
+                            rank,
+                            s.teamNumber,
+                            names[s.teamId],
+                            s.rating.conservative,
+                            s.rating.mu,
+                            s.rating.sigma,
+                            s.played,
+                          ],
+                      ],
+                    );
+                // Rows are built on demand. The export button rides the caption
+                // row on a phone; with a rail it is in the toolbar.
+                return [
                   SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                        16, wide ? 8 : 0, 16, scrollEndPadding(context)),
-                    sliver: SliverList.builder(
-                      itemCount: rows.length,
-                      itemBuilder: grouped(rows.length, (context, i) {
-                        final (rank, s) = rows[i];
-                        return _trueSkillRow(
-                          theme,
-                          glass,
-                          rank: rank,
-                          standing: s,
-                          teamName: names[s.teamId],
-                          wide: wide,
-                          highlighted: s.teamNumber.toUpperCase() ==
-                              myNumber.toUpperCase(),
-                        );
-                      }),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    sliver: SliverToBoxAdapter(
+                      child: _exportRow(
+                        caption: _searching
+                            ? _resultCaption(rows.length, ranked.length)
+                            : info,
+                        button: railed || !_hasExport(RanksBoard.trueSkill)
+                            ? null
+                            : _exportButton(RanksBoard.trueSkill),
+                      ),
                     ),
                   ),
+                  if (wide && rows.isNotEmpty)
+                    _stickyHeader(_trueSkillHeader()),
+                  if (rows.isEmpty)
+                    SliverToBoxAdapter(child: _noMatch())
+                  else
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                          16, wide ? 8 : 0, 16, scrollEndPadding(context)),
+                      sliver: SliverList.builder(
+                        itemCount: rows.length,
+                        itemBuilder: grouped(rows.length, (context, i) {
+                          final (rank, s) = rows[i];
+                          return _trueSkillRow(
+                            theme,
+                            glass,
+                            rank: rank,
+                            standing: s,
+                            teamName: names[s.teamId],
+                            wide: wide,
+                            highlighted: s.teamNumber.toUpperCase() ==
+                                myNumber.toUpperCase(),
+                          );
+                        }),
+                      ),
+                    ),
+                ];
+              },
+              loading: () => const [
+                SliverToBoxAdapter(child: SkeletonList(count: 8)),
               ],
-            );
-          },
-          loading: () => const SkeletonList(count: 8),
-          error: (e, _) => EmptyState(
-            icon: Icons.wifi_off_rounded,
-            message: 'Couldn\'t compute TrueSkill.\n$e',
-          ),
+              error: (e, _) => [
+                SliverToBoxAdapter(
+                  child: EmptyState(
+                    icon: Icons.wifi_off_rounded,
+                    message: 'Couldn\'t compute TrueSkill.\n$e',
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       );
     });
@@ -861,13 +1038,14 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
         ];
       });
 
-  /// The board's caption (or nothing) with the CSV export at the right end.
-  Widget _exportRow({Widget? caption, required Widget button}) => Row(
+  /// The board's caption with the CSV export at the right end (a phone's
+  /// TrueSkill tab; elsewhere the export is in the toolbar or on the sort
+  /// row).
+  Widget _exportRow({required Widget caption, Widget? button}) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(child: caption ?? const SizedBox(height: 44)),
-          const SizedBox(width: 4),
-          button,
+          Expanded(child: caption),
+          if (button != null) ...[const SizedBox(width: 4), button],
         ],
       );
 
@@ -1186,10 +1364,14 @@ class _BoardSearchField extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
 
+  /// The 40 px toolbar variant: the same field, less vertical padding.
+  final bool dense;
+
   const _BoardSearchField({
     required this.controller,
     required this.onChanged,
     required this.onClear,
+    this.dense = false,
   });
 
   @override
@@ -1234,7 +1416,7 @@ class _BoardSearchField extends StatelessWidget {
         suffixIconConstraints:
             const BoxConstraints(minWidth: 40, minHeight: 38),
         contentPadding:
-            const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+            EdgeInsets.symmetric(vertical: dense ? 8 : 10, horizontal: 12),
       ),
     );
   }

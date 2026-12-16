@@ -391,58 +391,83 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       // full desktop content width or a narrow pane): the account and team
       // groups left, the device and live-event groups right, each column as
       // tall as its content. One column, today's order, below that.
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final title = Text('Settings', style: theme.textTheme.headlineMedium);
-          final padding =
-              EdgeInsets.fromLTRB(16, 12, 16, scrollEndPadding(context));
-          if (constraints.maxWidth >= 1000) {
-            return ListView(
-              padding: padding,
-              children: [
-                title,
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Desktop: the top bar's lit SETTINGS names the page, so no title
+          // row; screen readers still get the heading (a 1 px node: an
+          // empty one is dropped from the semantics tree).
+          if (context.layoutSize.hasRail)
+            Positioned(
+              left: 0,
+              top: 0,
+              width: 1,
+              height: 1,
+              child: Semantics(
+                header: true,
+                label: 'Settings',
+                child: const SizedBox.expand(),
+              ),
+            ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // On a phone the title is the first item of the list and scrolls
+              // away with it.
+              final railed = context.layoutSize.hasRail;
+              final title = Semantics(
+                header: true,
+                child: Text('Settings', style: theme.textTheme.headlineMedium),
+              );
+              final padding = EdgeInsets.fromLTRB(
+                  16, railed ? 16 : 12, 16, scrollEndPadding(context));
+              if (constraints.maxWidth >= 1000) {
+                return ListView(
+                  padding: padding,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [...account, ...myTeam, ...scouting],
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [...account, ...myTeam, ...scouting],
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ...notifications,
+                              ...tournament,
+                              ...liveActivity,
+                              ...connection,
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 24),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ...notifications,
-                          ...tournament,
-                          ...liveActivity,
-                          ...connection,
-                        ],
-                      ),
-                    ),
+                    ...footer,
                   ],
-                ),
-                ...footer,
-              ],
-            );
-          }
-          return ListView(
-            padding: padding,
-            children: [
-              title,
-              ...account,
-              ...myTeam,
-              ...scouting,
-              ...notifications,
-              ...tournament,
-              ...liveActivity,
-              ...connection,
-              ...footer,
-            ],
-          );
-        },
+                );
+              }
+              return ListView(
+                padding: padding,
+                children: [
+                  if (!railed) title,
+                  ...account,
+                  ...myTeam,
+                  ...scouting,
+                  ...notifications,
+                  ...tournament,
+                  ...liveActivity,
+                  ...connection,
+                  ...footer,
+                ],
+              );
+            },
+          ),
+        ],
       ),
     );
   }

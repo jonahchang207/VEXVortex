@@ -120,7 +120,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       style: theme.textTheme.bodyLarge,
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
-                        hintText: 'Search teams or events…',
+                        // Says what the old caption line said; short enough
+                        // for a phone's field.
+                        hintText: 'Team number (1698V), event SKU or name',
+                        hintMaxLines: 1,
                         hintStyle: theme.textTheme.bodyLarge
                             ?.copyWith(color: glass.textSecondary),
                         border: InputBorder.none,
@@ -180,21 +183,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 
-  /// Shown before anything is typed: search hint + upcoming Signature events.
+  /// Shown before anything is typed: upcoming Signature events (the field's
+  /// hint says what can be searched).
   Widget _idleBody(int columns) {
-    final theme = Theme.of(context);
-    final glass = GlassPalette.of(context);
     final signatureAsync = ref.watch(signatureEventsProvider);
 
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 8, 16, scrollEndPadding(context)),
       children: [
-        Text(
-          'Search by team number (1698V), event SKU (RE-V5RC-…), '
-          'or event name.',
-          style:
-              theme.textTheme.bodySmall?.copyWith(color: glass.textSecondary),
-        ),
         const SectionHeader('Upcoming Signature Events'),
         signatureAsync.when(
           data: (events) => events.isEmpty
