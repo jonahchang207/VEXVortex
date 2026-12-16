@@ -525,9 +525,22 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
           for (final s in SkillsSort.values) ...[
             TapTarget(
               onTap: () => ref.read(skillsSortProvider.notifier).state = s,
-              child: GlassChip(
-                // Plain colour — GlassChip applies its own 15% tint.
-                color: sort == s ? theme.colorScheme.primary : null,
+              // A steel plate; the chosen one framed in red (selected), not
+              // tinted, as on Settings' interval plates.
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOut,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: glass.fillStrong,
+                  borderRadius: const BorderRadius.all(Radius.circular(3)),
+                  border: Border.all(
+                    color: sort == s
+                        ? theme.colorScheme.primary
+                        : glass.border,
+                  ),
+                ),
                 child: Text(
                   switch (s) {
                     SkillsSort.combined => 'Combined',
@@ -536,7 +549,8 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
                   },
                   style: theme.textTheme.labelMedium?.copyWith(
                     fontWeight: FontWeight.w600,
-                    color: sort == s ? null : glass.textSecondary,
+                    color:
+                        sort == s ? glass.textPrimary : glass.textSecondary,
                   ),
                 ),
               ),
