@@ -1,0 +1,17 @@
+{
+  "name": "vexvortex-render3d",
+  "private": true,
+  "type": "module",
+  "description": "Path-traces the app's logo and cuts every icon from it. Dev only: nothing here ships.",
+  "scripts": {
+    "render": "node render.mjs --only icon,iconDark,iconTinted --size 1024 && node render.mjs --only mark,tile,maskable",
+    "export": "node export.mjs"
+  },
+  "dependencies": {
+    "puppeteer-core": "^26.3.0",
+    "sharp": "^0.35.6",
+    "three": "0.188.0",
+    "three-gpu-pathtracer": "0.0.31",
+    "three-mesh-bvh": "^0.10.1"
+  }
+}

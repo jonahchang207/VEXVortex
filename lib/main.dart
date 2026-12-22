@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +13,7 @@ import 'services/api_key_rotator.dart';
 import 'ui/navigation/app_router.dart';
 import 'ui/navigation/keyboard_shortcuts.dart';
 import 'ui/navigation/web_chrome.dart';
+import 'ui/screens/launch_screen.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/layout/breakpoints.dart';
 import 'ui/theme/colors.dart';
@@ -28,6 +29,14 @@ Future<void> main() async {
   // theme is fixed), so it is not set from the app builder on every rebuild.
   WebChrome.setThemeColor(VortexColors.backgroundDark);
 
+  // The website has its own splash (web/index.html), which lifts on Flutter's
+  // first frame. On the phone Flutter draws at once, so the bar moves while
+  // everything below loads.
+  final app = _loadApp();
+  runApp(kIsWeb ? await app : LaunchGate(app: app));
+}
+
+Future<Widget> _loadApp() async {
   // Prefs, the ADT key inventory and Supabase are independent: start them
   // together so launch waits for the slowest, not the sum.
   final rotator = ApiKeyRotator();
@@ -37,15 +46,13 @@ Future<void> main() async {
     _initSupabase(),
   ).wait;
 
-  runApp(
-    ProviderScope(
-      overrides: [
-        sharedPreferencesProvider.overrideWithValue(prefs),
-        apiKeyRotatorProvider.overrideWithValue(rotator),
-        supabaseEnabledProvider.overrideWithValue(supabaseUp),
-      ],
-      child: VexVortexApp(router: buildAppRouter()),
-    ),
+  return ProviderScope(
+    overrides: [
+      sharedPreferencesProvider.overrideWithValue(prefs),
+      apiKeyRotatorProvider.overrideWithValue(rotator),
+      supabaseEnabledProvider.overrideWithValue(supabaseUp),
+    ],
+    child: VexVortexApp(router: buildAppRouter()),
   );
 }
 

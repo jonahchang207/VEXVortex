@@ -47,7 +47,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/api_keys.csv
-    - assets/branding/logo_board.png
+    - assets/branding/launch_mark.png  # cut by tool/render3d
     - assets/map/us_states.json  # built by tool/build_us_map.dart
 
   # Barlow + Barlow Condensed (SIL OFL 1.1, assets/fonts/barlow/OFL.txt):
