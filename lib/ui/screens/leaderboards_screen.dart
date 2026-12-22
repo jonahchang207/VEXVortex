@@ -22,6 +22,7 @@ import '../widgets/dashboard_cards.dart';
 import '../widgets/export_csv.dart';
 import '../widgets/glass_container.dart';
 import '../widgets/leaderboard_tile.dart';
+import '../widgets/machined_controls.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/vortex_glyphs.dart';
 
@@ -525,22 +526,11 @@ class _LeaderboardsScreenState extends ConsumerState<LeaderboardsScreen>
           for (final s in SkillsSort.values) ...[
             TapTarget(
               onTap: () => ref.read(skillsSortProvider.notifier).state = s,
-              // A steel plate; the chosen one framed in red (selected), not
-              // tinted, as on Settings' interval plates.
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                curve: Curves.easeOut,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: glass.fillStrong,
-                  borderRadius: const BorderRadius.all(Radius.circular(3)),
-                  border: Border.all(
-                    color: sort == s
-                        ? theme.colorScheme.primary
-                        : glass.border,
-                  ),
-                ),
+              selected: sort == s,
+              // A steel key; the chosen one pushed in and framed in red
+              // (selected), not tinted, as on Settings' interval plates.
+              child: ChipKey(
+                selected: sort == s,
                 child: Text(
                   switch (s) {
                     SkillsSort.combined => 'Combined',

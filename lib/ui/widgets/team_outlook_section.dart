@@ -11,6 +11,7 @@ import 'board_motion.dart';
 import 'common.dart';
 import 'flap.dart';
 import 'glass_container.dart';
+import 'machined_controls.dart';
 
 /// The Outlook tab of a team: where the model rates the team this season,
 /// how that rating moved event to event, and what it expects next — plus,
@@ -595,7 +596,7 @@ class _Delta extends StatelessWidget {
   }
 }
 
-/// A slim flat gauge with the fill at the team's percentile.
+/// A slim gauge with the fill at the team's percentile.
 class _PercentileBar extends StatelessWidget {
   final double pct;
   const _PercentileBar(this.pct);
@@ -605,19 +606,7 @@ class _PercentileBar extends StatelessWidget {
     final glass = GlassPalette.of(context);
     return Grow(
       value: pct,
-      builder: (v) => ClipRRect(
-        borderRadius: VortexShapes.chip,
-        child: Stack(
-          children: [
-            Container(height: 8, color: glass.border),
-            FractionallySizedBox(
-              widthFactor: v.clamp(0.0, 1.0),
-              // Flat letter white — no gradient on a panel.
-              child: Container(height: 8, color: glass.textPrimary),
-            ),
-          ],
-        ),
-      ),
+      builder: (v) => Gauge(value: v, height: 8, fill: glass.textPrimary),
     );
   }
 }

@@ -5,6 +5,7 @@ import '../../layout/breakpoints.dart';
 import '../../theme/colors.dart';
 import '../common.dart';
 import '../glass_container.dart';
+import '../machined_controls.dart';
 
 /// A sortable stat board: one grouped panel of team rows with numeric
 /// columns. Wide (desktop) boards show as many columns as fit — chosen by
@@ -370,8 +371,8 @@ class BoardHeaderCell extends StatelessWidget {
   }
 }
 
-/// Phone sort control: a scrolling row of chips; the active one is lit (the
-/// current selection) and shows its direction. Each chip takes a 44 px tall
+/// Phone sort control: a scrolling row of chips; the active one is pushed in
+/// (the current selection) and shows its direction. Each chip takes a 44 px tall
 /// hit area around its 30 px plate.
 class _SortChipRow<S> extends StatelessWidget {
   final List<S> sorts;
@@ -414,10 +415,10 @@ class _SortChipRow<S> extends StatelessWidget {
               semanticLabel: 'Sort by ${labelOf(s)}',
               selected: s == active,
               hitPadding: const EdgeInsets.fromLTRB(0, 7, 8, 7),
-              child: GlassChip(
-                color: s == active ? theme.colorScheme.primary : null,
+              child: ChipKey(
+                selected: s == active,
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -430,6 +431,8 @@ class _SortChipRow<S> extends StatelessWidget {
                             ? Icons.arrow_drop_up_rounded
                             : Icons.arrow_drop_down_rounded,
                         size: 16,
+                        color: VortexColors.onTint(
+                            context, theme.colorScheme.primary),
                       ),
                   ],
                 ),

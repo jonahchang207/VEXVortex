@@ -7,6 +7,7 @@ import '../theme/colors.dart';
 import 'board_motion.dart';
 import 'common.dart';
 import 'glass_container.dart';
+import 'machined_controls.dart';
 import 'leaderboard_tile.dart';
 
 /// The Forecast tab of an event: projected standings, alliances, title odds
@@ -206,7 +207,7 @@ class _ForecastSectionState extends State<ForecastSection> {
             // red for what is selected).
             _Grow(
               value: progress,
-              builder: (v) => _Bar(value: v, height: 5),
+              builder: (v) => _Bar(value: v, height: 6),
             ),
           ],
           if (f.eliminationsPlayed > 0 && f.alliances.isNotEmpty) ...[
@@ -266,7 +267,7 @@ class _ForecastSectionState extends State<ForecastSection> {
                     const SizedBox(height: 6),
                     _Grow(
                       value: 0.12 + 0.88 * ((t.rating - minR) / span),
-                      builder: (v) => _Bar(value: v, height: 4),
+                      builder: (v) => _Bar(value: v, height: 6),
                     ),
                     if (t.odds != null) ...[
                       const SizedBox(height: 5),
@@ -370,7 +371,7 @@ class _ForecastSectionState extends State<ForecastSection> {
               // letter-white gauge on the frame rule.
               _Grow(
                 value: top <= 0 ? 0 : (a.strength / top).clamp(0.0, 1.0),
-                builder: (v) => _Bar(value: v, height: 5, strong: true),
+                builder: (v) => _Bar(value: v, height: 6, strong: true),
               ),
               const SizedBox(height: 4),
               Text('COMBINED STRENGTH ${a.strength.toStringAsFixed(1)}',
@@ -614,8 +615,8 @@ class _Grow extends StatelessWidget {
   }
 }
 
-/// A flat steel gauge on the frame rule: steel-light fill, or letter white
-/// when [strong]. No red (not selected), no green (not live).
+/// A steel gauge: steel-light fill, or letter white when [strong]. No red
+/// (not selected), no green (not live).
 class _Bar extends StatelessWidget {
   final double value;
   final double height;
@@ -626,15 +627,10 @@ class _Bar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final glass = GlassPalette.of(context);
-    return ClipRRect(
-      borderRadius: VortexShapes.chip,
-      child: LinearProgressIndicator(
-        value: value.clamp(0.0, 1.0),
-        minHeight: height,
-        backgroundColor: glass.border,
-        valueColor: AlwaysStoppedAnimation(
-            strong ? glass.textPrimary : glass.textSecondary),
-      ),
+    return Gauge(
+      value: value,
+      height: height,
+      fill: strong ? glass.textPrimary : glass.textSecondary,
     );
   }
 }

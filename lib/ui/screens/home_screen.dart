@@ -23,6 +23,7 @@ import '../widgets/competition_card.dart';
 import '../widgets/dashboard_cards.dart';
 import '../widgets/flap.dart';
 import '../widgets/glass_container.dart';
+import '../widgets/machined_controls.dart';
 import '../widgets/skeletons.dart';
 import '../widgets/us_map.dart';
 import 'auth_screen.dart';
@@ -1304,14 +1305,10 @@ class _LiveProgress extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: ClipRRect(
-              borderRadius: const BorderRadius.all(Radius.circular(3)),
-              child: LinearProgressIndicator(
-                value: summary.progress,
-                minHeight: 4,
-                backgroundColor: glass.border,
-                valueColor: AlwaysStoppedAnimation(glass.textPrimary),
-              ),
+            child: Gauge(
+              value: summary.progress,
+              height: 6,
+              fill: glass.textPrimary,
             ),
           ),
           const SizedBox(width: 12),

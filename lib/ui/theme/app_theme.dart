@@ -2,7 +2,9 @@ import 'package:flutter/cupertino.dart'
     show CupertinoPageTransitionsBuilder, CupertinoThemeData;
 import 'package:flutter/material.dart';
 
+import '../widgets/machined_controls.dart';
 import 'colors.dart';
+import 'machined.dart';
 
 /// Light/dark themes for the departure board. Scaffolds stay transparent —
 /// every screen paints over the shared [DotMeshBackground], the moving waves.
@@ -138,23 +140,30 @@ abstract final class AppTheme {
         ),
         trackOutlineColor: WidgetStatePropertyAll(glass.border),
       ),
-      // Board buttons: square-shouldered plates. Filled = VEX red with white
-      // ink, like the VEX logo; outlined = a steel plate.
+      // Board buttons: machined keys that press down. Filled = VEX red
+      // enamel with white ink, like the VEX logo; outlined = a graphite key.
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: VortexColors.vexRed,
-          foregroundColor: VortexColors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-          textStyle: baseText.labelLarge?.copyWith(letterSpacing: 1.4),
+        style: machinedKey(
+          fill: VortexColors.vexRed,
+          edge: BoardLight.fall(VortexColors.vexRed, .18),
+          ink: VortexColors.white,
+          disabledInk: glass.textPrimary,
+          enamel: true,
+        ).copyWith(
+          padding: const WidgetStatePropertyAll(
+              EdgeInsets.symmetric(horizontal: 22, vertical: 14)),
+          textStyle: WidgetStatePropertyAll(
+              baseText.labelLarge?.copyWith(letterSpacing: 1.4)),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-          side: BorderSide(color: glass.border),
-          foregroundColor: glass.textPrimary,
-          textStyle: baseText.labelLarge?.copyWith(letterSpacing: 1.4),
+        style: machinedKey(
+          fill: glass.fillStrong,
+          edge: glass.border,
+          ink: glass.textPrimary,
+        ).copyWith(
+          textStyle: WidgetStatePropertyAll(
+              baseText.labelLarge?.copyWith(letterSpacing: 1.4)),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -165,7 +174,8 @@ abstract final class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: glass.fill,
+        // A shade below the panel, so a field reads as milled into it.
+        fillColor: BoardLight.fall(glass.fill, isDark ? .25 : .04),
         isDense: true,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(4),

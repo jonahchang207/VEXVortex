@@ -44,4 +44,31 @@ void main() {
     expect(find.text('2'), findsNothing);
     expect(find.byType(Opacity), findsNothing);
   });
+
+  testWidgets('mid-flip shows both the old and the new character',
+      (tester) async {
+    await tester.pumpWidget(_host(const FlapText('1')));
+    await tester.pumpAndSettle();
+    // Settled: one Text per cell, nothing left over from the leaves.
+    expect(find.byType(Text), findsOneWidget);
+    await tester.pumpWidget(_host(const FlapText('2')));
+    await tester.pump(); // the first cell's (zero) cascade delay
+    await tester.pump(const Duration(milliseconds: 1)); // the flip starts
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(find.text('1'), findsWidgets);
+    expect(find.text('2'), findsWidgets);
+    await tester.pumpAndSettle();
+    expect(find.byType(Text), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+  });
+
+  testWidgets('cells and lamps keep their layout size', (tester) async {
+    await tester.pumpWidget(_host(const FlapText('12', size: 20)));
+    final board = tester.getSize(find.byType(FlapText));
+    expect(board.width, moreOrLessEquals(20 * (0.86 * 2 + 0.12)));
+    expect(board.height, moreOrLessEquals(20 * 1.36));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(_host(const Lamp(size: 10)));
+    expect(tester.getSize(find.byType(Lamp)), const Size.square(10));
+  });
 }

@@ -16,6 +16,7 @@ import '../navigation/app_nav.dart';
 import '../theme/colors.dart';
 import '../widgets/common.dart';
 import '../widgets/glass_container.dart';
+import '../widgets/machined_controls.dart';
 import '../widgets/scouting.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -188,7 +189,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             child: Column(
               children: [
-                SwitchListTile.adaptive(
+                MachinedSwitchTile(
                   value: settings.notificationsEnabled,
                   onChanged: (v) async {
                     notifier.update((s) => s.copyWith(
@@ -240,7 +241,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SwitchListTile.adaptive(
+                MachinedSwitchTile(
                   value: settings.tournamentAutoRefresh,
                   onChanged: (v) => notifier
                       .update((s) => s.copyWith(tournamentAutoRefresh: v)),
@@ -268,23 +269,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           TapTarget(
                             onTap: () => notifier.update((s) =>
                                 s.copyWith(refreshIntervalSeconds: secs)),
-                            // A steel plate; the chosen one framed in red
-                            // (selected), not tinted — a wash muddies red.
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 120),
-                              curve: Curves.easeOut,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 5),
-                              decoration: BoxDecoration(
-                                color: glass.fillStrong,
-                                borderRadius:
-                                    const BorderRadius.all(Radius.circular(3)),
-                                border: Border.all(
-                                  color: settings.refreshIntervalSeconds == secs
-                                      ? theme.colorScheme.primary
-                                      : glass.border,
-                                ),
-                              ),
+                            selected: settings.refreshIntervalSeconds == secs,
+                            // A steel key; the chosen one pushed in and
+                            // framed in red, not tinted (a wash muddies red).
+                            child: ChipKey(
+                              selected:
+                                  settings.refreshIntervalSeconds == secs,
                               child: Text(
                                 secs >= 60 ? '${secs ~/ 60}m' : '${secs}s',
                                 style: theme.textTheme.labelSmall?.copyWith(
@@ -332,13 +322,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
                 for (final mode in LiveActivityMode.values)
-                  CheckboxListTile(
+                  MachinedCheckboxTile(
                     value: settings.liveActivityModes.contains(mode),
-                    onChanged: (v) => notifier.toggleLiveActivityMode(
-                        mode, v ?? false),
+                    onChanged: (v) =>
+                        notifier.toggleLiveActivityMode(mode, v),
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    controlAffinity: ListTileControlAffinity.leading,
                     title:
                         Text(mode.label, style: theme.textTheme.bodyLarge),
                   ),
@@ -531,7 +520,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Widget _subToggle(String label, bool value, ValueChanged<bool> onChanged) {
     final theme = Theme.of(context);
-    return SwitchListTile.adaptive(
+    return MachinedSwitchTile(
       value: value,
       onChanged: onChanged,
       contentPadding: const EdgeInsets.only(left: 16),

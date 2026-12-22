@@ -15,6 +15,7 @@ import 'board_motion.dart';
 import 'common.dart';
 import 'flap.dart';
 import 'glass_container.dart';
+import 'machined_controls.dart';
 import 'leaderboard_tile.dart';
 import 'skeletons.dart';
 
@@ -179,15 +180,10 @@ class _LiveRowState extends State<_LiveRow> {
                 const SizedBox(height: 6),
                 Padding(
                   padding: const EdgeInsets.only(left: 16),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(
-                      value: e.progress,
-                      minHeight: 2,
-                      backgroundColor: glass.border,
-                      valueColor:
-                          const AlwaysStoppedAnimation(VortexColors.live),
-                    ),
+                  child: Gauge(
+                    value: e.progress,
+                    height: 4,
+                    fill: VortexColors.live,
                   ),
                 ),
               ],
