@@ -47,7 +47,8 @@ workflows:
       - name: Analyze & test
         script: |
           set -e
-          flutter analyze --no-pub
+          # Same as ci.yml: Flutter 3.50 puts a material.dart info on every file.
+          flutter analyze --no-pub --no-fatal-infos
           flutter test
 
       - name: Build unsigned IPA
