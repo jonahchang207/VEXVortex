@@ -499,12 +499,14 @@ void main() {
     });
 
     group('results', () {
+      final today = DateTime.now();
       VexEvent ev(int id, int season) => VexEvent(
             id: id,
             sku: 'RE-V5RC-26-$id',
             name: 'Event number $id',
-            start: DateTime(2026, 12, 20 + id % 5),
-            end: DateTime(2026, 12, 21 + id % 5),
+            // Ahead of today, always: finished events sort differently.
+            start: DateTime(today.year, today.month, today.day + 30 + id % 5),
+            end: DateTime(today.year, today.month, today.day + 31 + id % 5),
             season: IdInfo(id: season, name: 'S$season'),
             program: const IdInfo(id: 1, name: 'V5RC'),
             location: const Location(),
